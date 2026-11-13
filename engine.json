@@ -1,0 +1,22 @@
+{
+  "name": "ofree-engine",
+  "version": "0.1.0",
+  "source": {
+    "tag": "engine-v0.1.0",
+    "commit": "082d7bc7740a417068c033471f4fd791e1c6bc48"
+  },
+  "runs": "node24",
+  "stages": [
+    "prepare",
+    "texlive",
+    "compile",
+    "publish",
+    "finish"
+  ],
+  "sha256": {
+    "LICENSE": "f2eacbb26d31802999f25e90869fe57cc793ddd00e1b395c8e61d807ae32a50e",
+    "THIRD_PARTY_NOTICES": "57c6533fd547e0f0aecd8fc03d869f8440bd70162ea11890502d91fead998c8c",
+    "action.yml": "49c850ad5cff201bae239a54e43b07b8d1bbeeee5732db481e28ee3fb05a5000",
+    "dist/index.js": "edb4753a10112818343e98fd77b8594033164d93fea9bc78ff42d17f828656ee"
+  }
+}

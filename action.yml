@@ -1,0 +1,37 @@
+name: ofree
+description: Builds a LaTeX project of this repository into a PDF, for ofree. One action, called once per stage.
+inputs:
+  stage:
+    description: prepare, texlive, compile, publish or finish.
+    required: true
+  build_id:
+    description: The build's ID, from the app (prepare only).
+    required: false
+    default: ""
+  project:
+    description: The project folder, relative to the repository; empty for the repository root (prepare only).
+    required: false
+    default: ""
+  source_sha:
+    description: The commit to build (prepare only).
+    required: false
+    default: ""
+  mode:
+    description: build or clean (prepare only).
+    required: false
+    default: build
+  token:
+    description: The job token, for the stages that fetch and commit (prepare, publish, finish).
+    required: false
+    default: ""
+  workflow:
+    description: The workflow file's version, for the report (publish only).
+    required: false
+    default: ""
+  runner:
+    description: The runner's label, ubuntu-slim or ubuntu-latest, for the report (publish only).
+    required: false
+    default: ""
+runs:
+  using: node24
+  main: dist/index.js
