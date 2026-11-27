@@ -26873,9 +26873,9 @@ function summary(markdown) {
 }
 
 // engine/src/run.ts
-var import_node_fs16 = require("node:fs");
+var import_node_fs17 = require("node:fs");
 var import_node_os6 = require("node:os");
-var import_node_path14 = require("node:path");
+var import_node_path15 = require("node:path");
 
 // engine/src/artifact.ts
 var import_node_crypto = require("node:crypto");
@@ -27014,6 +27014,10 @@ function actionsArtifacts(env2) {
     }
   };
 }
+
+// engine/src/cache.ts
+var import_node_fs3 = require("node:fs");
+var import_node_path = require("node:path");
 
 // node_modules/.pnpm/@actions+core@3.0.1/node_modules/@actions/core/lib/command.js
 var os = __toESM(require("os"), 1);
@@ -70002,6 +70006,18 @@ function saveKey(spec, year, time) {
 function levelOf(key, keys) {
   return keys.find((k) => key.startsWith(k.prefix)) ?? null;
 }
+var USERVAR_KEPT = ["luatex-cache", "luatexja"];
+function pruneUserVar(texdir) {
+  const dir = (0, import_node_path.join)(texdir, "texmf-uservar");
+  if (!(0, import_node_fs3.existsSync)(dir)) return [];
+  const removed = [];
+  for (const name of (0, import_node_fs3.readdirSync)(dir)) {
+    if (USERVAR_KEPT.includes(name)) continue;
+    (0, import_node_fs3.rmSync)((0, import_node_path.join)(dir, name), { recursive: true, force: true });
+    removed.push(name);
+  }
+  return removed;
+}
 async function restoreTexLive(backend, texdir, spec, warn) {
   const t = performance.now();
   const keys = restoreKeys(spec);
@@ -70022,12 +70038,18 @@ async function restoreTexLive(backend, texdir, spec, warn) {
     );
   }
   const level = key ? levelOf(key, keys) : null;
+  if (key) {
+    const removed = pruneUserVar(texdir);
+    if (removed.length)
+      warn(`Removed from the restored TEXMFVAR: ${removed.join(", ")}`);
+  }
   if (!key || !level)
     return { result: "cold", key: null, year: null, seconds: elapsed() };
   return { result: level.level, key, year: level.year, seconds: elapsed() };
 }
 async function saveTexLive(backend, texdir, key, warn) {
   if (!backend.available()) return null;
+  pruneUserVar(texdir);
   try {
     await backend.save([texdir], key);
     return key;
@@ -70220,9 +70242,9 @@ function gitHub(o) {
 }
 
 // engine/src/stages/compile.ts
-var import_node_fs11 = require("node:fs");
+var import_node_fs12 = require("node:fs");
 var import_node_os5 = require("node:os");
-var import_node_path9 = require("node:path");
+var import_node_path10 = require("node:path");
 
 // packages/tex-scan/src/files.ts
 function normalize(path12) {
@@ -70237,7 +70259,7 @@ function normalize(path12) {
   }
   return out.length ? out.join("/") : ".";
 }
-function join7(...parts) {
+function join8(...parts) {
   return normalize(parts.filter((p) => p !== "" && p !== ".").join("/"));
 }
 function dirname5(path12) {
@@ -70301,11 +70323,11 @@ function includeTargets(text, base, fileDir) {
   const out = [];
   for (const m of text.matchAll(INCLUDE_RE)) {
     for (const cand of withTex(m[1]))
-      out.push(join7(base, cand), join7(fileDir, cand));
+      out.push(join8(base, cand), join8(fileDir, cand));
   }
   for (const m of text.matchAll(IMPORT_RE)) {
     for (const cand of withTex(m[2]))
-      out.push(join7(base, m[1], cand), join7(fileDir, m[1], cand));
+      out.push(join8(base, m[1], cand), join8(fileDir, m[1], cand));
   }
   return out.filter((p) => p !== null);
 }
@@ -70333,7 +70355,7 @@ function chooseMain(project, files, candidates) {
   for (const f of files) {
     const m = ROOT_DIRECTIVE.exec(head(f));
     if (!m) continue;
-    const target = join7(dirname5(f), withTex(m[1])[0] ?? "");
+    const target = join8(dirname5(f), withTex(m[1])[0] ?? "");
     if (target !== null && target !== f) {
       rootTargets.add(target);
       parts.add(f);
@@ -70354,13 +70376,13 @@ function chooseMain(project, files, candidates) {
   const defaults2 = /* @__PURE__ */ new Set();
   for (const dir of /* @__PURE__ */ new Set(["", ...pool2.map((f) => dirname5(f))])) {
     for (const name of [".latexmkrc", "latexmkrc"]) {
-      const rc = join7(dir, name);
+      const rc = join8(dir, name);
       if (rc === null || !project.exists(rc)) continue;
       const m = /@default_files\s*=\s*\(([^)]*)\)/.exec(
         (project.read(rc) ?? "").replace(/(^|\s)#.*$/gm, "$1")
       );
       for (const q of m?.[1]?.matchAll(/['"]([^'"*?]+)['"]/g) ?? []) {
-        const listed2 = join7(dir, withTex(q[1] ?? "")[0] ?? "");
+        const listed2 = join8(dir, withTex(q[1] ?? "")[0] ?? "");
         if (listed2 !== null) defaults2.add(listed2);
       }
     }
@@ -70398,7 +70420,7 @@ function engineFromName(name) {
 }
 function readLatexmkrc(project, dir) {
   for (const name of [".latexmkrc", "latexmkrc"]) {
-    const path12 = join7(dir, name);
+    const path12 = join8(dir, name);
     if (path12 === null || !project.exists(path12)) continue;
     const text = (project.read(path12) ?? "").replace(/(^|\s)#.*$/gm, "$1");
     const commands = /* @__PURE__ */ new Map();
@@ -70894,10 +70916,10 @@ function scanText(acc, project, cwd, fileRel, raw, isLocalPackage) {
     const dirs = [
       cwd,
       dirname5(fileRel),
-      ...acc.graphicsPaths.map((p) => join7(cwd, p))
+      ...acc.graphicsPaths.map((p) => join8(cwd, p))
     ].filter((d) => d !== null);
     const has = (d, file) => {
-      const path12 = join7(d, file);
+      const path12 = join8(d, file);
       return path12 !== null && project.exists(path12);
     };
     const eps = /\.e?ps$/i.test(name) || !extname2(name) && dirs.some(
@@ -70915,8 +70937,8 @@ function scanText(acc, project, cwd, fileRel, raw, isLocalPackage) {
       name,
       index: m.index,
       candidates: withTex(name).flatMap((c) => [
-        join7(cwd, c),
-        join7(fileDir, c)
+        join8(cwd, c),
+        join8(fileDir, c)
       ])
     });
   }
@@ -70927,8 +70949,8 @@ function scanText(acc, project, cwd, fileRel, raw, isLocalPackage) {
       name,
       index: m.index,
       candidates: withTex(name).flatMap((c) => [
-        join7(cwd, c),
-        join7(fileDir, c)
+        join8(cwd, c),
+        join8(fileDir, c)
       ])
     });
   }
@@ -70939,8 +70961,8 @@ function scanText(acc, project, cwd, fileRel, raw, isLocalPackage) {
       name,
       index: m.index,
       candidates: withTex(name).flatMap((c) => [
-        join7(cwd, m[1] ?? "", c),
-        join7(fileDir, m[1] ?? "", c)
+        join8(cwd, m[1] ?? "", c),
+        join8(fileDir, m[1] ?? "", c)
       ])
     });
   }
@@ -70971,7 +70993,7 @@ function absorbLocalFiles(acc, project, cwd) {
   while (changed) {
     changed = false;
     for (const file of [...acc.requires.keys()]) {
-      const local = join7(cwd, file);
+      const local = join8(cwd, file);
       if (local === null || !project.exists(local)) continue;
       acc.requires.delete(file);
       if (/\.(sty|cls)$/.test(file) && !acc.visited.has(local)) {
@@ -71207,6 +71229,73 @@ function filesLoadedBy(source) {
       out.add(`tikzlibrary${n}.code.tex`);
   }
   return [...out];
+}
+
+// packages/tex-scan/src/documents.ts
+var PROJECT_JSON = ".ofree/project.json";
+function chooseDocuments(files, settings) {
+  const texFiles = listTexFiles(files);
+  const candidates = findRoots(files, texFiles);
+  if (settings.main !== null) {
+    const main2 = normalize(settings.main);
+    if (main2 === null || main2 === "." || !main2.endsWith(".tex") || !files.exists(main2))
+      return {
+        ok: false,
+        failure: {
+          code: "no_root",
+          message: `The main document set in ${PROJECT_JSON}, ${settings.main}, is not a .tex file of the project`,
+          candidates
+        }
+      };
+    return {
+      ok: true,
+      main: [main2],
+      others: candidates.filter((c) => c !== main2),
+      reason: `set in ${PROJECT_JSON}`
+    };
+  }
+  if (candidates.length === 0)
+    return {
+      ok: false,
+      failure: {
+        code: "no_root",
+        message: "No LaTeX document found: no .tex file has \\documentclass",
+        candidates: []
+      }
+    };
+  const roots = chooseMain(files, texFiles, candidates);
+  if (roots.main.length > 1 && roots.reason === "no main document is marked, so all count")
+    return {
+      ok: false,
+      failure: {
+        code: "no_root",
+        message: `${roots.main.length} documents could be the main one; choose it in the project's settings`,
+        candidates: roots.main
+      }
+    };
+  return {
+    ok: true,
+    main: roots.main,
+    others: roots.others,
+    reason: roots.reason
+  };
+}
+function planDocuments(files, settings) {
+  const chosen = chooseDocuments(files, settings);
+  if (!chosen.ok) return chosen;
+  const forced = settings.compiler ?? null;
+  const plan = (root, main2) => ({
+    ...forced ? planDocument(files, root, { engine: forced }) : planDocument(files, root),
+    main: main2
+  });
+  return {
+    ok: true,
+    reason: chosen.reason,
+    documents: [
+      ...chosen.main.map((r) => plan(r, true)),
+      ...chosen.others.map((r) => plan(r, false))
+    ]
+  };
 }
 
 // packages/tex-diagnose/src/hints.ts
@@ -71462,6 +71551,10 @@ var RULES2 = [
     )
   ],
   [
+    /^I couldn't open database file (\S+)/,
+    (m) => `BibTeX could not open \`${m[1]}\`. Add it to the repository, or correct its name in \`\\bibliography\` or \`\\addbibresource\` (capital letters count).`
+  ],
+  [
     /I didn't find a database entry/,
     () => "The citation key is not in any of the .bib files."
   ]
@@ -71486,12 +71579,13 @@ function latin1ToUtf8(raw) {
     Uint8Array.from(raw, (c) => c.charCodeAt(0) & 255)
   );
 }
+var ERROR_LINE_START = /^(?:\.{0,2}\/[^\s:]+|[^\s:]+\.[A-Za-z0-9]{1,8}):\d+: /;
 function unbreakLines(raw) {
   const lines = raw.replace(/\r\n/g, "\n").split("\n");
   let out = "";
   for (let i = 0; i < lines.length; i++) {
     const l = lines[i];
-    const full = l.length === 79 || l.length > 79 && latin1ToUtf8(l).length === 79;
+    const full = (l.length === 79 || l.length > 79 && latin1ToUtf8(l).length === 79) && !ERROR_LINE_START.test(lines[i + 1] ?? "");
     out += l + (full || i === lines.length - 1 ? "" : "\n");
   }
   return out;
@@ -71611,7 +71705,15 @@ function readableLog(raw) {
     unbreakLines(raw.replace(/\n\([A-Za-z0-9@.-]+\) {2,}/g, " "))
   );
 }
-var ERROR_AT = /^(\S.*?\.(?:tex|sty|cls|ltx|def|cfg|bbx|cbx|lbx|dtx|clo|fd|ldf|bib)):(\d+): (.*)$/;
+var KNOWN_EXTENSION = /\.(?:tex|sty|cls|ltx|def|cfg|bbx|cbx|lbx|dtx|clo|fd|ldf|bib)$/;
+var FILE_LINE = /^(\S.*?\.[A-Za-z0-9]{1,8}):(\d+): (.*)$/;
+function errorAt(line) {
+  const m = FILE_LINE.exec(line);
+  if (!m) return void 0;
+  const path12 = m[1];
+  const plausible = KNOWN_EXTENSION.test(path12) || !path12.includes(": ") && (/^\.{0,2}\//.test(path12) || !/\s/.test(path12));
+  return plausible ? [path12, Number(m[2]), m[3]] : void 0;
+}
 var CONTEXT_START = /^(?:l\.\d+ |<[^>]+> |See the |Type {2}H|Type H|\s*\.\.\.\s*$|\*\*\*|$)/;
 var NOT_ERRORS = /^(?:Emergency stop|==> Fatal error|\s*==> Fatal error|Interruption|Fatal error occurred|Job aborted)/;
 function shorten(message) {
@@ -71634,8 +71736,8 @@ function readErrors(lines, workspaceFile) {
     let file;
     let line;
     let text;
-    const at = ERROR_AT.exec(lines[i]);
-    if (at) [file, line, text] = [at[1], Number(at[2]), at[3]];
+    const at = errorAt(lines[i]);
+    if (at) [file, line, text] = at;
     else if (lines[i].startsWith("! ")) text = lines[i].slice(2);
     else continue;
     if (NOT_ERRORS.test(text.trim())) continue;
@@ -71645,7 +71747,7 @@ function readErrors(lines, workspaceFile) {
     let argument;
     let stopped;
     for (let k = j; k < Math.min(j + 14, lines.length); k++) {
-      if (ERROR_AT.test(lines[k]) || lines[k].startsWith("! ")) break;
+      if (errorAt(lines[k]) || lines[k].startsWith("! ")) break;
       const arg = /^<argument> (.*)$/.exec(lines[k]);
       if (arg && argument === void 0) argument = arg[1];
       const l = /^l\.(\d+) (.*)$/.exec(lines[k]);
@@ -71674,16 +71776,29 @@ function readErrors(lines, workspaceFile) {
       file: rel,
       line,
       culprit,
-      external: file !== void 0 && rel === void 0
+      external: file !== void 0 && rel === void 0,
+      library: file !== void 0 && rel === void 0 ? file : void 0
     });
   }
   return out;
 }
+function libraryName(path12, pkg) {
+  const base = path12.split("/").pop() ?? path12;
+  const stem = base.replace(/\.[^.]*$/, "");
+  return !pkg || pkg === stem ? base : `${pkg} (${base})`;
+}
 function foldConsequences(errors) {
   const out = [];
+  const lost = [];
   for (let i = 0; i < errors.length; i++) {
     const e = errors[i];
+    if (lost.some(
+      (f) => /not loadable/.test(e.message) && e.message.includes(`"${f}"`)
+    ))
+      continue;
     out.push(e);
+    const font = /^The font "([^"]+)" cannot be found/.exec(e.message)?.[1];
+    if (font && e.source === "fontspec") lost.push(font);
     if (/^Missing \$ inserted/.test(e.message) && /^Missing \$ inserted/.test(errors[i + 1]?.message ?? ""))
       i++;
     if (/invalid in math mode/.test(e.message) && /^Missing \$ inserted/.test(errors[i + 1]?.message ?? "") && errors[i + 1].line === e.line)
@@ -71847,6 +71962,27 @@ function toolErrors(output2, texErrors) {
   }
   return out;
 }
+function databaseUse(name, ctx) {
+  const want = name.replace(/\.bib$/, "");
+  const NAMING = /\\(?:bibliography|addbibresource|addglobalbib|addsectionbib)(?:\s*\[[^\]]*\])?\s*\{([^}]*)\}/g;
+  for (const s of ctx.sources()) {
+    const lines = s.text.split("\n");
+    for (let n = 0; n < lines.length; n++)
+      for (const m of stripComments(lines[n]).matchAll(NAMING))
+        if (m[1].split(",").some((x) => x.trim().replace(/\.bib$/, "") === want))
+          return { file: s.file, line: n + 1 };
+  }
+  return void 0;
+}
+function endOfInput(text) {
+  const noEnd = /no legal \\end found/.test(text);
+  return {
+    message: noEnd ? "The document has no \\end{document}, or it ends inside a group" : "TeX stopped before the end of the document without naming an error",
+    source: "TeX",
+    lines: [],
+    hint: noEnd ? "TeX reached the end of the input while the document was still open. Make `\\end{document}` the last line, and check that every `{` has its `}` and every `\\begin` its `\\end`." : "Look at the end of the log of the compile step for the last thing TeX read."
+  };
+}
 function diagnose(log3, blg = "", ctx = NO_CONTEXT, workspaceFile = (f) => f.startsWith("/") ? void 0 : f.replace(/^\.\//, "")) {
   const text = readableLog(log3);
   const end = text.search(/^Here is how much of TeX's memory you used:/m);
@@ -71874,12 +72010,25 @@ function diagnose(log3, blg = "", ctx = NO_CONTEXT, workspaceFile = (f) => f.sta
     const bt = /^(.*)---line (\d+) of file (.+)$/.exec(bib[i]);
     if (bt) {
       const quoted = bib[i + 1]?.startsWith(" : ") ? bib[i + 1].slice(3).trim() : void 0;
+      let message = bt[1].trim();
+      for (let back = 1; !message && back <= 3 && i - back >= 0; back++) {
+        const before = bib[i - back];
+        if (before.trim() && !before.startsWith(" : ") && !/---line/.test(before))
+          message = before.trim();
+        else if (before.trim()) break;
+      }
+      message ||= "BibTeX reported a problem here";
+      const auxFile = /\.aux$/.test(bt[3].trim());
+      const database = /^I couldn't open database file (\S+)/.exec(
+        message
+      )?.[1];
+      const named = database ? databaseUse(database, ctx) : void 0;
       raw.push({
-        message: bt[1].trim(),
+        message,
         source: "BibTeX",
-        file: bt[3].trim(),
-        line: Number(bt[2]),
-        culprit: quoted,
+        file: auxFile ? named?.file : bt[3].trim(),
+        line: auxFile ? named?.line : Number(bt[2]),
+        culprit: database ?? quoted,
         external: false
       });
     }
@@ -71904,15 +72053,21 @@ function diagnose(log3, blg = "", ctx = NO_CONTEXT, workspaceFile = (f) => f.sta
   const grouped = group(
     raw.map((e) => ({
       ...e,
-      key: `${e.file}|${e.source}|${e.message}|${/^Undefined control|Environment/.test(e.message) ? e.culprit : ""}`
+      key: `${e.file ?? e.library}|${e.source}|${e.message}|${/^Undefined control|Environment/.test(e.message) ? e.culprit : ""}`
     }))
   );
   const similar = (name) => ctx.similarFiles(name);
   const errors = [...grouped.values()].map(({ first, lines: ls }) => {
-    const issue2 = {
+    const issue2 = first.external ? {
+      message: first.message,
+      source: libraryName(first.library ?? "", first.source),
+      file: void 0,
+      lines: [],
+      culprit: first.culprit
+    } : {
       message: first.message,
       source: first.source,
-      file: first.external ? void 0 : first.file,
+      file: first.file,
       lines: ls,
       culprit: first.culprit
     };
@@ -71967,9 +72122,11 @@ function diagnose(log3, blg = "", ctx = NO_CONTEXT, workspaceFile = (f) => f.sta
       continue;
     warnings.add(m[1] ? `${m[1]}: ${w}` : w);
   }
+  const stoppedEarly = /^(?:! |\S+:\d+: )Emergency stop\.|^Fatal error occurred/m.test(text);
+  if (errors.length === 0 && stoppedEarly) errors.push(endOfInput(text));
   return {
     errors,
-    stoppedEarly: /Emergency stop\.|Fatal error occurred/.test(text),
+    stoppedEarly,
     references: [...refs].map(([key, g]) => ({
       key,
       lines: g.lines,
@@ -71989,8 +72146,95 @@ function diagnose(log3, blg = "", ctx = NO_CONTEXT, workspaceFile = (f) => f.sta
 }
 
 // engine/src/compile.ts
-var import_node_fs3 = require("node:fs");
-var import_node_path = require("node:path");
+var import_node_fs4 = require("node:fs");
+var import_node_path2 = require("node:path");
+
+// engine/src/policy.ts
+var OUTSIDE_HINT = "A document may read and write only inside its own folder and the TeX installation. Copy the file into the project, next to the document or in a folder below it, and refer to it by that path.";
+function refusalErrors(output2) {
+  const out = /* @__PURE__ */ new Map();
+  const add = (message, culprit, hint) => {
+    if (!out.has(message))
+      out.set(message, {
+        message,
+        source: "ofree",
+        lines: [],
+        ...culprit !== void 0 ? { culprit } : {},
+        hint
+      });
+  };
+  for (const m of output2.matchAll(
+    /Not (reading from|writing to) (.+?) \((openin|openout)_any = p/g
+  )) {
+    const name = m[2] ?? "";
+    add(
+      m[1] === "reading from" ? `${name} cannot be read: it is outside the document's folder` : `${name} cannot be written: it is outside the document's folder`,
+      name,
+      OUTSIDE_HINT
+    );
+  }
+  for (const m of output2.matchAll(
+    /ofree: (reading|writing|embedding) (.+?) refused: outside the project/g
+  )) {
+    const verb = m[1] ?? "";
+    const name = m[2] ?? "";
+    add(
+      `Lua code was refused ${verb} ${name}: it is outside the project`,
+      name,
+      `${OUTSIDE_HINT} Lua code also cannot load precompiled bytecode.`
+    );
+  }
+  for (const m of output2.matchAll(/^ofree: biber not run: (.+)$/gm))
+    add(
+      `The bibliography was not processed: ${m[1] ?? ""}`,
+      void 0,
+      "Biber reads only bibliography files inside the project. Copy the .bib file into the project and name it with \\addbibresource{refs.bib}."
+    );
+  for (const m of output2.matchAll(/^ofree: not converted to PDF: (.+)$/gm))
+    add(
+      `No PDF was made: ${m[1] ?? ""}`,
+      void 0,
+      "A \\special{pdf:fstream ...} may copy only a file of the project into the PDF."
+    );
+  return [...out.values()];
+}
+var PLAIN_WORD = /^(%[OSBDRT]|-synctex=-?\d+|-interaction=[a-z]+|-file-line-error|-halt-on-error|-recorder|-no-pdf|-kanji=[\w-]+|-o|-U|-E|-z\d|-g)$/;
+var COMMANDS = "latex|pdflatex|lualatex|xelatex|bibtex|biber|makeindex|dvipdf|dvips|ps2pdf";
+var PROGRAMS = /* @__PURE__ */ new Set([
+  ...COMMANDS.split("|"),
+  "platex",
+  "uplatex",
+  "pbibtex",
+  "upbibtex",
+  "mendex",
+  "upmendex",
+  "dvipdfmx",
+  "xdvipdfmx"
+]);
+function unsafeNameCharacter(path12) {
+  const m = /[\u0000-\u001f\u007f"$`\\]/.exec(path12);
+  return m ? m[0] : null;
+}
+function latexmkrcBeyondSettings(text) {
+  const code2 = text.split("\n").map((line) => line.replace(/(^|[\s;])#.*$/, "$1")).join("\n");
+  for (const raw of code2.split(";")) {
+    const s = raw.replace(/\s+/g, " ").trim();
+    if (s === "" || s === "1") continue;
+    if (/^\$pdf_mode ?= ?[0-5]$/.test(s)) continue;
+    if (/^@default_files ?= ?\(( ?(['"])[^'"$@`\\]*\2 ?,?)*\)$/.test(s))
+      continue;
+    const command = new RegExp(
+      `^\\$(${COMMANDS}) ?= ?(['"])([^'"$@\`\\\\;|&<>]*)\\2$`
+    ).exec(s);
+    if (command) {
+      const words = (command[3] ?? "").trim().split(" ").filter(Boolean);
+      if (words.length > 0 && PROGRAMS.has(words[0] ?? "") && words.slice(1).every((w) => PLAIN_WORD.test(w)))
+        continue;
+    }
+    return s.length > 120 ? `${s.slice(0, 117)}...` : s;
+  }
+  return null;
+}
 
 // engine/src/util/exec.ts
 var import_node_child_process = require("node:child_process");
@@ -72001,8 +72245,16 @@ function run(cmd, args, opts = {}) {
       cwd: opts.cwd,
       env: opts.env ?? process.env,
       stdio: [opts.input === void 0 ? "ignore" : "pipe", "pipe", "pipe"],
-      shell: false
+      shell: false,
+      detached: true
     });
+    const killTree = (signal) => {
+      try {
+        if (child2.pid !== void 0) process.kill(-child2.pid, signal);
+      } catch {
+        child2.kill(signal);
+      }
+    };
     const chunks = [];
     let size = 0;
     const keep = (b) => {
@@ -72017,7 +72269,7 @@ function run(cmd, args, opts = {}) {
     let timedOut = false;
     const timer = opts.timeoutMs ? setTimeout(() => {
       timedOut = true;
-      child2.kill("SIGKILL");
+      killTree("SIGKILL");
     }, opts.timeoutMs) : void 0;
     child2.on("error", (err) => {
       clearTimeout(timer);
@@ -72083,17 +72335,107 @@ add_cus_dep('nlo', 'nls', 0, 'ofree_makenomenclature');
 sub ofree_makenomenclature {
   return system('makeindex', "$_[0].nlo", '-s', 'nomencl.ist', '-o', "$_[0].nls", '-t', "$_[0].nlg");
 }
-# asymptote: asy compiles the figures the asymptote package writes to .asy files.
+# asymptote: asy compiles the figures the asymptote package writes to .asy files. Its code
+# comes from the document: it may read and write only in the current folder.
 add_cus_dep('asy', 'eps', 0, 'ofree_asy');
 add_cus_dep('asy', 'pdf', 0, 'ofree_asy');
 add_cus_dep('asy', 'tex', 0, 'ofree_asy');
-sub ofree_asy { return system('asy', '-o', $_[0], $_[0]); }
+sub ofree_asy { return system('asy', '-safe', '-noglobalread', '-noglobalwrite', '-o', $_[0], $_[0]); }
 push @generated_exts, qw(glo gls glg acn acr alg slo sls slg glstex nlo nls nlg ist xdy);
+
+# Programs that open files by any path, whatever TeX's paranoid settings say (T2-10, ENGINE.md
+# section 5): biber reads the bibliography files the document names, and dvipdfmx copies the
+# file of a pdf:fstream special into the PDF. Their inputs are checked first; a refusal is a
+# line starting with "ofree:", which the engine turns into an error with a hint.
+sub ofree_inside {
+  my ($name) = @_;
+  return 0 if !defined $name || $name eq '';
+  return 0 if $name =~ m{^[/~]} || $name =~ m{(^|/)\\.\\.(/|$)};
+  return 0 if $name =~ m{^[A-Za-z][A-Za-z0-9+.-]*:};
+  return 0 if $name =~ m{[\\x00-\\x1f\\\\]};
+  return 1;
+}
+sub ofree_slurp {
+  my ($file) = @_;
+  open(my $fh, '<:raw', $file) or return undef;
+  local $/;
+  my $text = <$fh>;
+  close $fh;
+  return $text;
+}
+sub ofree_xml_text {
+  my ($s) = @_;
+  my %named = (lt => '<', gt => '>', amp => '&', quot => '"', apos => "'");
+  return undef if $s =~ /&(?!#x[0-9A-Fa-f]+;|#[0-9]+;|[A-Za-z]+;)/;
+  my $bad = 0;
+  $s =~ s{&(#x[0-9A-Fa-f]+|#[0-9]+|[A-Za-z]+);}{
+    my $e = $1;
+    $e =~ /^#x(.+)/ ? chr(hex $1) : $e =~ /^#(.+)/ ? chr($1) : exists $named{$e} ? $named{$e} : do { $bad = 1; '' }
+  }ge;
+  return $bad ? undef : $s;
+}
+# Why biber must not read this control file, or '' when it may.
+sub ofree_bcf_problem {
+  my ($bcf) = @_;
+  my $x = ofree_slurp($bcf);
+  return '' unless defined $x;
+  return 'its control file uses XML that biblatex never writes'
+    if $x =~ /<!(?!--)/ || $x =~ /<\\?(?!xml\\s)/ || $x =~ /xmlns(?!:bcf=)/;
+  my $all = () = $x =~ /<bcf:datasource\\b/g;
+  my @found = $x =~ m{<bcf:datasource\\b[^>]*>([^<]*)</bcf:datasource>}g;
+  return 'its control file names a bibliography in a form ofree cannot check' if $all != scalar @found;
+  for my $raw (@found) {
+    my $name = ofree_xml_text($raw);
+    return 'its control file names a bibliography in a form ofree cannot check' unless defined $name;
+    $name =~ s/^\\s+|\\s+$//g;
+    return "the bibliography file $name is outside the project" unless ofree_inside($name);
+  }
+  while ($x =~ m{<bcf:options\\b[^>]*component="biber"[^>]*>(.*?)</bcf:options>}gs) {
+    my $opts = $1;
+    for my $key ($opts =~ m{<bcf:key>([^<]*)</bcf:key>}g) {
+      return "its control file sets the biber option $key"
+        if $key =~ /file|dir|tool|conf|ssl|dot|valid|convert|isbn|log/i;
+    }
+  }
+  return '';
+}
+$biber = 'internal ofree_biber %O %S';
+sub ofree_biber {
+  my @args = @_;
+  my $base = $args[-1] // '';
+  my $why = ofree_bcf_problem($base =~ /\\.bcf$/ ? $base : "$base.bcf");
+  if ($why ne '') { print "ofree: biber not run: $why\\n"; return 1; }
+  return system('biber', '--noconf', @args);
+}
+# Why dvipdfmx must not convert this DVI or XDV file, or '' when it may.
+sub ofree_dvi_problem {
+  my ($file) = @_;
+  my $x = ofree_slurp($file);
+  return '' unless defined $x;
+  while ($x =~ /pdf:\\s*fstream/gi) {
+    my $rest = substr($x, pos($x), 1024);
+    next if $rest =~ m{^\\s*(?:@[^\\s(<]+\\s*)?\\(([A-Za-z0-9_][A-Za-z0-9._/-]*)\\)} && ofree_inside($1);
+    return 'a \\\\special copies a file from outside the project into the PDF';
+  }
+  return '';
+}
+$xdvipdfmx = 'internal ofree_xdvipdfmx -E -o %D %O %S';
+sub ofree_xdvipdfmx {
+  my $why = ofree_dvi_problem($_[-1]);
+  if ($why ne '') { print "ofree: not converted to PDF: $why\\n"; return 1; }
+  return system('xdvipdfmx', @_);
+}
+sub ofree_dvipdfmx {
+  my $why = ofree_dvi_problem($_[-1]);
+  if ($why ne '') { print "ofree: not converted to PDF: $why\\n"; return 1; }
+  return system('dvipdfmx', @_);
+}
 `;
+var SHELL_SAFE_PATH = /^\/[A-Za-z0-9._/+-]+$/;
 var dviRoute = (tex, bibtex, mendex) => [
   "-pdfdvi",
   "-e",
-  `$latex = q/${tex} %O %S/; $bibtex = q/${bibtex} %O %S/; $makeindex = q/${mendex} %O -o %D %S/; $dvipdf = q/dvipdfmx %O -o %D %S/;`
+  `$latex = q/${tex} %O %S/; $bibtex = q/${bibtex} %O %S/; $makeindex = q/${mendex} %O -o %D %S/; $dvipdf = q/internal ofree_dvipdfmx %O -o %D %S/;`
 ];
 var ENGINE_ARGS = {
   pdflatex: ["-pdf"],
@@ -72121,6 +72463,7 @@ function latexmkArgs(o) {
     "-r",
     o.extraRc,
     ...ENGINE_ARGS[o.engine],
+    ...o.engine === "lualatex" ? luaGuardArgs(o.luaGuard) : [],
     "-interaction=nonstopmode",
     "-file-line-error",
     "-synctex=1",
@@ -72131,14 +72474,51 @@ function latexmkArgs(o) {
     o.target.startsWith("-") ? `./${o.target}` : o.target
   ];
 }
+function refusedName(doc, char) {
+  const shown = JSON.stringify(char).slice(1, -1);
+  const diagnosis2 = diagnose("");
+  diagnosis2.errors.push({
+    message: `${doc.root} was not built: its path contains ${shown}`,
+    source: "ofree",
+    lines: [],
+    hint: 'LaTeX tools pass file names to the shell, where $, `, " and \\ would run commands. Rename the file, or its folder, without them.'
+  });
+  return {
+    doc,
+    status: "failed",
+    engine: doc.engine,
+    pdf: null,
+    synctex: null,
+    pages: null,
+    seconds: 0,
+    attempts: 0,
+    installed: [],
+    notes: [],
+    findings: parseLog(""),
+    wantsShellEscape: false,
+    timedOut: false,
+    diagnosis: diagnosis2,
+    output: "",
+    runOutput: "",
+    tail: ""
+  };
+}
+function luaGuardArgs(guard) {
+  if (guard === null) return [];
+  if (!SHELL_SAFE_PATH.test(guard))
+    throw new Error(
+      `The Lua guard's path cannot go on a command line: ${guard}`
+    );
+  return [`-pdflualatex=lualatex --lua=${guard} %O %S`];
+}
 function writeStub(dir, name) {
-  if (!/\.(sty|tex)$/.test(name) || (0, import_node_path.isAbsolute)(name) || name.split(/[\\/]/).includes(".."))
+  if (!/\.(sty|tex)$/.test(name) || (0, import_node_path2.isAbsolute)(name) || name.split(/[\\/]/).includes(".."))
     return false;
   if (!/^[A-Za-z0-9._/-]+$/.test(name)) return false;
-  const path12 = (0, import_node_path.join)(dir, name);
-  (0, import_node_fs3.mkdirSync)((0, import_node_path.dirname)(path12), { recursive: true });
-  const provides = `\\ProvidesPackage{${(0, import_node_path.basename)(name, ".sty")}}[2000/01/01 Stand-in written by ofree: the real package was not found]`;
-  (0, import_node_fs3.writeFileSync)(
+  const path12 = (0, import_node_path2.join)(dir, name);
+  (0, import_node_fs4.mkdirSync)((0, import_node_path2.dirname)(path12), { recursive: true });
+  const provides = `\\ProvidesPackage{${(0, import_node_path2.basename)(name, ".sty")}}[2000/01/01 Stand-in written by ofree: the real package was not found]`;
+  (0, import_node_fs4.writeFileSync)(
     path12,
     name.endsWith(".sty") ? `${provides}
 \\DeclareOption*{}
@@ -72155,32 +72535,33 @@ function similarFiles(dir, name) {
   const close = [];
   let seen = 0;
   const walk = (d, depth) => {
-    for (const e of (0, import_node_fs3.readdirSync)(d, { withFileTypes: true })) {
+    for (const e of (0, import_node_fs4.readdirSync)(d, { withFileTypes: true })) {
       if (++seen > 2e4 || out.length >= 3) return;
       if (e.name.startsWith(".") || e.name === "node_modules") continue;
-      const full = (0, import_node_path.join)(d, e.name);
+      const full = (0, import_node_path2.join)(d, e.name);
       if (e.isDirectory()) {
         if (depth < 6) walk(full, depth + 1);
         continue;
       }
-      const rel = (0, import_node_path.relative)(dir, full);
+      const rel = (0, import_node_path2.relative)(dir, full);
       const l = rel.toLowerCase();
-      if (rel !== name && (l === want || (0, import_node_path.basename)(stem(l)) === (0, import_node_path.basename)(stem(want)) || (0, import_node_path.basename)(l) === (0, import_node_path.basename)(want)))
+      if (rel !== name && (l === want || (0, import_node_path2.basename)(stem(l)) === (0, import_node_path2.basename)(stem(want)) || (0, import_node_path2.basename)(l) === (0, import_node_path2.basename)(want)))
         out.push(rel);
-      else if (isCloseName((0, import_node_path.basename)(stem(l)), (0, import_node_path.basename)(stem(want))))
+      else if (isCloseName((0, import_node_path2.basename)(stem(l)), (0, import_node_path2.basename)(stem(want))))
         close.push(rel);
     }
   };
   walk(dir, 0);
   return out.length ? out : close.slice(0, 3);
 }
-var toPosix = (p) => p.split(import_node_path.sep).join("/");
+var toPosix = (p) => p.split(import_node_path2.sep).join("/");
 async function attempt(workspace, doc, engine, force, opts, env2, timeoutMs) {
-  const cwd = (0, import_node_path.resolve)(workspace, doc.cwd);
+  const cwd = (0, import_node_path2.resolve)(workspace, doc.cwd);
   const started = Date.now();
   const args = latexmkArgs({
     engine,
     extraRc: opts.extraRc,
+    luaGuard: opts.luaGuard,
     shellEscape: opts.shellEscape,
     stopOnFirstError: opts.stopOnFirstError,
     force,
@@ -72188,24 +72569,24 @@ async function attempt(workspace, doc, engine, force, opts, env2, timeoutMs) {
   });
   const latexmk = opts.latexmk ?? ((a, o) => run("latexmk", a, o));
   const r = await latexmk(args, { cwd, env: env2, timeoutMs });
-  const job = (0, import_node_path.basename)(doc.target).replace(/\.tex$/, "");
-  const dirs = [.../* @__PURE__ */ new Set([cwd, (0, import_node_path.resolve)(cwd, (0, import_node_path.dirname)(doc.target))])];
+  const job = (0, import_node_path2.basename)(doc.target).replace(/\.tex$/, "");
+  const dirs = [.../* @__PURE__ */ new Set([cwd, (0, import_node_path2.resolve)(cwd, (0, import_node_path2.dirname)(doc.target))])];
   let output2 = r.output;
   const files = {};
   for (const ext2 of [".log", ".blg"]) {
-    const path12 = dirs.map((d) => (0, import_node_path.join)(d, job + ext2)).find((p) => (0, import_node_fs3.existsSync)(p));
+    const path12 = dirs.map((d) => (0, import_node_path2.join)(d, job + ext2)).find((p) => (0, import_node_fs4.existsSync)(p));
     if (path12)
       output2 += `
 ==> ${job}${ext2}
-` + (files[ext2] = (0, import_node_fs3.readFileSync)(path12, "latin1"));
+` + (files[ext2] = (0, import_node_fs4.readFileSync)(path12, "latin1"));
   }
   const written = /Output written on "?([^"\n(]+?)\.(?:pdf|xdv|dvi)"?\s*\(/g;
   const fromLog = [...r.output.matchAll(written)].map(
-    (m) => (0, import_node_path.resolve)(cwd, `${(m[1] ?? "").trim()}.pdf`)
+    (m) => (0, import_node_path2.resolve)(cwd, `${(m[1] ?? "").trim()}.pdf`)
   );
   const upToDate = r.code === 0 && /All targets .* are up-to-date/.test(r.output);
-  const fresh = (p) => p.startsWith(workspace + import_node_path.sep) && (0, import_node_fs3.existsSync)(p) && (upToDate || (0, import_node_fs3.statSync)(p).mtimeMs >= started - 2e3);
-  const pdfAbs = /^x?dvipdfmx:fatal:/m.test(r.output) ? void 0 : [...fromLog.reverse(), ...dirs.map((d) => (0, import_node_path.join)(d, `${job}.pdf`))].find(
+  const fresh = (p) => p.startsWith(workspace + import_node_path2.sep) && (0, import_node_fs4.existsSync)(p) && (upToDate || (0, import_node_fs4.statSync)(p).mtimeMs >= started - 2e3);
+  const pdfAbs = /^x?dvipdfmx:fatal:/m.test(r.output) ? void 0 : [...fromLog.reverse(), ...dirs.map((d) => (0, import_node_path2.join)(d, `${job}.pdf`))].find(
     fresh
   );
   const synctexAbs = pdfAbs?.replace(/\.pdf$/, ".synctex.gz");
@@ -72216,11 +72597,13 @@ async function attempt(workspace, doc, engine, force, opts, env2, timeoutMs) {
     runOutput: r.output,
     log: files[".log"],
     blg: files[".blg"],
-    pdf: pdfAbs ? toPosix((0, import_node_path.relative)(workspace, pdfAbs)) : null,
-    synctex: synctexAbs && (0, import_node_fs3.existsSync)(synctexAbs) ? toPosix((0, import_node_path.relative)(workspace, synctexAbs)) : null
+    pdf: pdfAbs ? toPosix((0, import_node_path2.relative)(workspace, pdfAbs)) : null,
+    synctex: synctexAbs && (0, import_node_fs4.existsSync)(synctexAbs) ? toPosix((0, import_node_path2.relative)(workspace, synctexAbs)) : null
   };
 }
 async function compileDocument(workspace, doc, opts, env2, recovery) {
+  const unsafe = unsafeNameCharacter(doc.root);
+  if (unsafe !== null) return refusedName(doc, unsafe);
   const start = performance.now();
   const deadline = Date.now() + opts.timeLimitMs;
   let engine = doc.engine;
@@ -72235,10 +72618,10 @@ async function compileDocument(workspace, doc, opts, env2, recovery) {
   let findings;
   let rounds = 0;
   const stubs = /* @__PURE__ */ new Set();
-  const stubDir = (0, import_node_path.join)(opts.stubDir, doc.root.replace(/\W+/g, "-"));
+  const stubDir = (0, import_node_path2.join)(opts.stubDir, doc.root.replace(/\W+/g, "-"));
   const attemptEnv = () => {
     const e = env2();
-    return stubs.size ? { ...e, TEXINPUTS: [stubDir, e["TEXINPUTS"] ?? ""].join(import_node_path.delimiter) } : e;
+    return stubs.size ? { ...e, TEXINPUTS: [stubDir, e["TEXINPUTS"] ?? ""].join(import_node_path2.delimiter) } : e;
   };
   while (rounds < MAX_ROUNDS && Date.now() < deadline) {
     rounds++;
@@ -72307,7 +72690,7 @@ async function compileDocument(workspace, doc, opts, env2, recovery) {
     if (!opts.stopOnFirstError) {
       const absent = findings.missing.filter((m) => m.kind === "file" && !stubs.has(m.name)).map((m) => m.name);
       if (stubs.size === 0 && absent.length)
-        (0, import_node_fs3.rmSync)(stubDir, { recursive: true, force: true });
+        (0, import_node_fs4.rmSync)(stubDir, { recursive: true, force: true });
       const written = absent.filter((name) => writeStub(stubDir, name));
       if (written.length) {
         for (const name of written) stubs.add(name);
@@ -72322,14 +72705,14 @@ async function compileDocument(workspace, doc, opts, env2, recovery) {
   }
   if (!last || !findings) throw new Error(`${doc.root}: no attempt was made`);
   const timedOut = last.timedOut || Date.now() >= deadline && !(last.code === 0 && last.pdf);
-  const cwdAbs = (0, import_node_path.resolve)(workspace, doc.cwd);
+  const cwdAbs = (0, import_node_path2.resolve)(workspace, doc.cwd);
   const context3 = {
     sources: () => doc.sources.flatMap((f) => {
       try {
         return [
           {
-            file: toPosix((0, import_node_path.relative)(cwdAbs, (0, import_node_path.join)(workspace, f))),
-            text: (0, import_node_fs3.readFileSync)((0, import_node_path.join)(workspace, f), "utf8")
+            file: toPosix((0, import_node_path2.relative)(cwdAbs, (0, import_node_path2.join)(workspace, f))),
+            text: (0, import_node_fs4.readFileSync)((0, import_node_path2.join)(workspace, f), "utf8")
           }
         ];
       } catch {
@@ -72340,14 +72723,14 @@ async function compileDocument(workspace, doc, opts, env2, recovery) {
     required: (name) => {
       const ref = Object.hasOwn(doc.requires, name) ? doc.requires[name] : void 0;
       return ref && {
-        file: toPosix((0, import_node_path.relative)(cwdAbs, (0, import_node_path.join)(workspace, ref.file))),
+        file: toPosix((0, import_node_path2.relative)(cwdAbs, (0, import_node_path2.join)(workspace, ref.file))),
         line: ref.line
       };
     }
   };
   const inProject = (f) => {
-    const abs = (0, import_node_path.resolve)(cwdAbs, f);
-    return abs.startsWith(workspace + import_node_path.sep) ? toPosix((0, import_node_path.relative)(cwdAbs, abs)) : void 0;
+    const abs = (0, import_node_path2.resolve)(cwdAbs, f);
+    return abs.startsWith(workspace + import_node_path2.sep) ? toPosix((0, import_node_path2.relative)(cwdAbs, abs)) : void 0;
   };
   const diagnosis2 = diagnose(
     last.log ?? last.runOutput,
@@ -72356,12 +72739,13 @@ async function compileDocument(workspace, doc, opts, env2, recovery) {
     inProject
   );
   diagnosis2.errors.push(...toolErrors(last.runOutput, diagnosis2.errors.length));
+  diagnosis2.errors.unshift(...refusalErrors(last.output));
   diagnosis2.errors.unshift(
     ...[...stubs].map((name) => missingFile(name, context3))
   );
   if (timedOut)
     diagnosis2.errors.unshift({
-      message: `The document did not finish within ${Math.round(opts.timeLimitMs / 6e4)} minutes`,
+      message: `The document did not finish within ${opts.timeLimitMs % 6e4 === 0 ? `${opts.timeLimitMs / 6e4} minutes` : `${Math.round(opts.timeLimitMs / 1e3)} seconds`}`,
       source: "ofree",
       lines: [],
       hint: "A loop that never ends (a \\loop, a recursive macro, a huge TikZ picture) is the usual cause. The build was stopped."
@@ -72369,6 +72753,13 @@ async function compileDocument(workspace, doc, opts, env2, recovery) {
   const pdf = timedOut ? null : last.pdf;
   const status = !pdf ? "failed" : last.code === 0 && stubs.size === 0 && diagnosis2.errors.length === 0 ? "success" : "errors";
   if (status === "errors") notes.push("Built through LaTeX errors");
+  if (status !== "success" && diagnosis2.errors.length === 0)
+    diagnosis2.errors.push({
+      message: status === "failed" ? "No PDF was made, and the log names no error" : "latexmk reported a failure, and the log names no error",
+      source: "latexmk",
+      lines: [],
+      hint: "The last lines of the log show what ran last."
+    });
   return {
     doc,
     status,
@@ -72385,7 +72776,9 @@ async function compileDocument(workspace, doc, opts, env2, recovery) {
     timedOut,
     diagnosis: diagnosis2,
     output: last.output,
-    runOutput: last.runOutput
+    runOutput: last.runOutput,
+    // A document stopped at its time limit has no finished .log: what ran last shows where it stopped.
+    tail: timedOut ? last.runOutput : last.log || last.runOutput
   };
 }
 async function compileAll(workspace, docs, opts, env2, recovery) {
@@ -72414,17 +72807,399 @@ async function compileAll(workspace, docs, opts, env2, recovery) {
   return results;
 }
 
+// engine/src/env.ts
+var import_node_path3 = require("node:path");
+var KEPT = [
+  "PATH",
+  "HOME",
+  "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+  "TZ",
+  "TMPDIR",
+  "USER"
+];
+function texEnv(from, tree) {
+  const env2 = {};
+  for (const name of KEPT) {
+    const value = from[name];
+    if (value !== void 0) env2[name] = value;
+  }
+  if (!tree) return env2;
+  env2["PATH"] = `${tree.bin}${import_node_path3.delimiter}${env2["PATH"] ?? "/usr/bin:/bin"}`;
+  env2["PAR_GLOBAL_TEMP"] = `${tree.texdir}/.ofree/par`;
+  env2["max_print_line"] = "10000";
+  env2["error_line"] = "254";
+  env2["half_error_line"] = "238";
+  if (tree.extraTexInputs.length)
+    env2["TEXINPUTS"] = [...tree.extraTexInputs, ""].join(import_node_path3.delimiter);
+  if (tree.extraFontDirs.length)
+    env2["OSFONTDIR"] = tree.extraFontDirs.join(import_node_path3.delimiter);
+  if (tree.fontconfigFile) env2["FONTCONFIG_FILE"] = tree.fontconfigFile;
+  if (tree.sourceDateEpoch !== null) {
+    env2["SOURCE_DATE_EPOCH"] = String(tree.sourceDateEpoch);
+    env2["FORCE_SOURCE_DATE"] = "1";
+  }
+  return env2;
+}
+function documentEnv(env2) {
+  const out = {
+    ...env2,
+    openin_any: "p",
+    openout_any: "p",
+    // TeX Live looks for a format in the document's folder first ($TEXMFDOTDIR): a committed
+    // lualatex.fmt would replace TeX Live's and run before the Lua guard. Formats come from
+    // the TeX tree only (T2-10 review).
+    TEXFORMATS: "$TEXMF/web2c{/$engine,}"
+  };
+  delete out["TEXMFOUTPUT"];
+  delete out["TEXMF_OUTPUT_DIRECTORY"];
+  return out;
+}
+
+// engine/src/lua-guard.ts
+function luaString(s) {
+  return `"${[...Buffer.from(s, "utf8")].map((b) => `\\${b}`).join("")}"`;
+}
+var SYSTEM_FONT_DIRS = [
+  "/usr/share/fonts",
+  "/usr/local/share/fonts",
+  "/etc/fonts",
+  "/var/cache/fontconfig"
+];
+function luaGuard(roots) {
+  const list = (paths) => paths.filter((p) => p.startsWith("/")).map((p) => luaString(p.replace(/\/+$/, "") || "/")).join(", ");
+  return `-- ofree: what a document's Lua code may read and write. Written by the engine; see
+-- engine/src/lua-guard.ts in ofree's source.
+local READ = { ${list(roots.read)} }
+local WRITE = { ${list(roots.write)} }
+
+local type, select, error, pcall, tostring = type, select, error, pcall, tostring
+local find, sub, gmatch, byte = string.find, string.sub, string.gmatch, string.byte
+local concat = table.concat
+local write_nl = texio.write_nl
+local currentdir = lfs.currentdir
+
+-- The absolute path a name means, with "." and ".." resolved without touching the disk. The
+-- working directory is read live, so a chdir cannot move a later relative path outside a root.
+local function absolute(name)
+  if type(name) ~= "string" or name == "" or find(name, "%z") then return nil end
+  local path = byte(name, 1) == 47 and name or (currentdir() .. "/" .. name)
+  local parts = {}
+  for part in gmatch(path, "[^/]+") do
+    if part == ".." then
+      if #parts == 0 then return nil end
+      parts[#parts] = nil
+    elseif part ~= "." then
+      parts[#parts + 1] = part
+    end
+  end
+  return "/" .. concat(parts, "/")
+end
+
+local function root_of(path, roots)
+  for i = 1, #roots do
+    local r = roots[i]
+    if path == r or sub(path, 1, #r + 1) == r .. "/" then return r end
+  end
+  return nil
+end
+
+local function can_read(name)
+  local p = absolute(name)
+  return p ~= nil and (root_of(p, READ) ~= nil or root_of(p, WRITE) ~= nil)
+end
+
+local function can_write(name)
+  local p = absolute(name)
+  if p == nil then return false end
+  local r = root_of(p, WRITE)
+  if r == nil then return false end
+  -- No hidden file or folder below the root: .ofree, .git, .latexmkrc.
+  return not find(sub(p, #r + 1), "/%.")
+end
+
+-- A folder that a write root sits in or under: luaotfload makes its cache by creating each
+-- folder of the path, the existing ones above the root included, so those mkdir calls pass.
+local function can_make(name)
+  if can_write(name) then return true end
+  local p = absolute(name)
+  if p == nil then return false end
+  for i = 1, #WRITE do
+    if sub(WRITE[i], 1, #p + 1) == p .. "/" then return true end
+  end
+  return false
+end
+
+local said = {}
+local function refuse(what, name)
+  local message = "ofree: " .. what .. " " .. tostring(name) .. " refused: outside the project"
+  if not said[message] then
+    said[message] = true
+    write_nl("term and log", message)
+  end
+  return message
+end
+
+local function writes(mode)
+  return type(mode) == "string" and find(mode, "[wa+]") ~= nil
+end
+
+-- kpathsea's name checks, which LuaTeX's core and its C functions consult.
+for name, original in pairs(kpse) do
+  if type(original) == "function" then
+    if find(name, "^in_name_ok") then
+      kpse[name] = function(file) return can_read(file) end
+    elseif find(name, "^out_name_ok") then
+      kpse[name] = function(file) return can_write(file) end
+    end
+  end
+end
+
+-- Lua chunks load as text, or as bytecode this run's own string.dump produced (lualibs and
+-- luaotfload compile their formatters that way). Any other bytecode is refused: Lua 5.3 does
+-- not verify it, and crafted bytecode can break out of Lua.
+local lua_load, lua_loadfile, lua_dump = load, loadfile, string.dump
+local dumped = {}
+string.dump = function(f, ...)
+  local code = lua_dump(f, ...)
+  dumped[code] = true
+  return code
+end
+load = function(chunk, chunkname, mode, ...)
+  local m = (type(chunk) == "string" and dumped[chunk]) and "bt" or "t"
+  if select("#", ...) > 0 then return lua_load(chunk, chunkname, m, ...) end
+  return lua_load(chunk, chunkname, m)
+end
+if loadstring then loadstring = load end
+loadfile = function(name, mode, ...)
+  if name ~= nil and not can_read(name) then return nil, refuse("reading", name) end
+  if select("#", ...) > 0 then return lua_loadfile(name, "t", ...) end
+  return lua_loadfile(name, "t")
+end
+dofile = function(name)
+  local chunk, message = loadfile(name)
+  if not chunk then error(message, 2) end
+  return chunk()
+end
+if package and package.searchers then
+  package.searchers[2] = function(module)
+    local file = kpse.find_file(module, "lua")
+      or kpse.find_file((module:gsub("%.", "/")), "lua")
+      or (package.searchpath and package.searchpath(module, package.path))
+    if not file then return "\\n\\tno file for '" .. module .. "' (ofree)" end
+    if not can_read(file) then return "\\n\\t" .. refuse("reading", file) end
+    local chunk, message = lua_loadfile(file, "t")
+    if not chunk then error(message, 2) end
+    return chunk, file
+  end
+end
+
+-- io
+local io_open, io_lines, io_input, io_output = io.open, io.lines, io.input, io.output
+io.open = function(name, mode)
+  if writes(mode) then
+    if not can_write(name) then return nil, refuse("writing", name) end
+  elseif not can_read(name) then
+    return nil, refuse("reading", name)
+  end
+  return io_open(name, mode)
+end
+io.lines = function(name, ...)
+  if name ~= nil and not can_read(name) then error(refuse("reading", name), 2) end
+  return io_lines(name, ...)
+end
+io.input = function(file)
+  if type(file) == "string" and not can_read(file) then error(refuse("reading", file), 2) end
+  return io_input(file)
+end
+io.output = function(file)
+  if type(file) == "string" and not can_write(file) then error(refuse("writing", file), 2) end
+  return io_output(file)
+end
+
+-- Files and folders
+local function guard_read(t, k, how)
+  local f = t and t[k]
+  if type(f) ~= "function" then return end
+  t[k] = function(name, ...)
+    if type(name) == "string" and not can_read(name) then
+      if how == "nil" then return nil, refuse("reading", name) end
+      error(refuse("reading", name), 2)
+    end
+    return f(name, ...)
+  end
+end
+local function guard_write(t, k, names)
+  local f = t and t[k]
+  if type(f) ~= "function" then return end
+  t[k] = function(...)
+    for i = 1, names do
+      local name = select(i, ...)
+      if not can_write(name) then return nil, refuse("changing", name) end
+    end
+    return f(...)
+  end
+end
+guard_read(lfs, "dir", "error")
+guard_read(lfs, "attributes", "nil")
+guard_read(lfs, "symlinkattributes", "nil")
+local lfs_mkdir = lfs and lfs.mkdir
+if type(lfs_mkdir) == "function" then
+  lfs.mkdir = function(name, ...)
+    if not can_make(name) then return nil, refuse("creating the folder", name) end
+    return lfs_mkdir(name, ...)
+  end
+end
+guard_write(lfs, "rmdir", 1)
+guard_write(lfs, "touch", 1)
+guard_write(lfs, "lock_dir", 1)
+-- A symbolic link's target is resolved from the link's own folder, which these checks cannot
+-- follow: a chain of links would lead out of the project. Only hard links, both names checked.
+local lfs_link = lfs and lfs.link
+if type(lfs_link) == "function" then
+  lfs.link = function(old, new, symbolic, ...)
+    if symbolic then return nil, refuse("making a symbolic link at", new) end
+    if not can_write(old) then return nil, refuse("changing", old) end
+    if not can_write(new) then return nil, refuse("changing", new) end
+    return lfs_link(old, new, symbolic, ...)
+  end
+end
+-- lfs.chdir is left alone: it moves nowhere a later read or write is not re-checked against
+-- the roots, and luaotfload chdirs while it builds its font cache.
+guard_write(os, "remove", 1)
+guard_write(os, "rename", 2)
+
+if gzip then
+  local gz_open, gz_lines = gzip.open, gzip.lines
+  if gz_open then
+    gzip.open = function(name, mode, ...)
+      if writes(mode) then
+        if not can_write(name) then return nil, refuse("writing", name) end
+      elseif not can_read(name) then
+        return nil, refuse("reading", name)
+      end
+      return gz_open(name, mode, ...)
+    end
+  end
+  guard_read(gzip, "lines", "error")
+end
+guard_read(zip, "open", "nil")
+guard_read(zip, "openfile", "nil")
+guard_read(pdfe, "open", "nil")
+guard_read(fontloader, "open", "nil")
+guard_read(fontloader, "info", "nil")
+guard_read(fontloader, "apply_afmfile", "nil")
+guard_read(fontloader, "apply_featurefile", "nil")
+guard_read(font, "read_tfm", "error")
+guard_read(font, "read_vf", "error")
+
+-- Files copied into the PDF: \\pdfextension obj file goes through find_data_file (below);
+-- pdf.obj and pdf.immediateobj take the name themselves.
+local function obj_files(...)
+  local n = select("#", ...)
+  for i = 1, n do
+    local v = select(i, ...)
+    if type(v) == "table" then
+      if v.file ~= nil and not can_read(v.file) then return v.file end
+    elseif (v == "file" or v == "streamfile") and i < n then
+      local name = select(i + 1, ...)
+      if not can_read(name) then return name end
+    end
+  end
+  return nil
+end
+for _, k in ipairs({ "obj", "immediateobj" }) do
+  local f = pdf and pdf[k]
+  if type(f) == "function" then
+    pdf[k] = function(...)
+      local bad = obj_files(...)
+      if bad ~= nil then error(refuse("embedding", bad), 2) end
+      return f(...)
+    end
+  end
+end
+if img then
+  for _, k in ipairs({ "new", "scan", "write", "immediatewrite", "immediatewriteobject", "node" }) do
+    local f = img[k]
+    if type(f) == "function" then
+      img[k] = function(t, ...)
+        if type(t) == "table" and t.filename ~= nil and not can_read(t.filename) then
+          error(refuse("reading", t.filename), 2)
+        end
+        return f(t, ...)
+      end
+    end
+  end
+end
+
+-- MetaPost reads and writes through its find_file function, or by the name as given.
+if mplib and mplib.new then
+  local mp_new = mplib.new
+  mplib.new = function(options, ...)
+    if type(options) ~= "table" then options = {} end
+    local finder = options.find_file
+    options.find_file = function(name, mode, kind)
+      local file = name
+      if type(finder) == "function" then file = finder(name, mode, kind) end
+      if file == nil then return nil end
+      if mode == "w" then
+        if not can_write(file) then refuse("writing", file); return nil end
+      elseif not can_read(file) then
+        refuse("reading", file); return nil
+      end
+      return file
+    end
+    return mp_new(options, ...)
+  end
+end
+
+-- Callbacks that choose which file TeX opens: what they choose must be allowed too.
+local NOWHERE = "/nonexistent/ofree-refused"
+local function find_file_guard(name, f)
+  local output = name == "find_write_file" or name == "find_output_file"
+  return function(...)
+    local file = f(...)
+    if type(file) ~= "string" then return file end
+    if output then
+      if not can_write(file) then refuse("writing", file); return NOWHERE end
+    elseif not can_read(file) then
+      refuse("reading", file); return NOWHERE
+    end
+    return file
+  end
+end
+local function default_data_file(name)
+  if can_read(name) then return name end
+  refuse("embedding", name)
+  return NOWHERE
+end
+local cb_register = callback.register
+callback.register = function(name, f, ...)
+  if type(name) == "string" and find(name, "^find_.*_file$") then
+    if type(f) == "function" then
+      return cb_register(name, find_file_guard(name, f), ...)
+    elseif name == "find_data_file" then
+      return cb_register(name, default_data_file)
+    end
+  end
+  return cb_register(name, f, ...)
+end
+cb_register("find_data_file", default_data_file)
+`;
+}
+
 // engine/src/provision.ts
-var import_node_fs7 = require("node:fs");
+var import_node_fs8 = require("node:fs");
 
 // engine/src/fonts.ts
-var import_node_fs5 = require("node:fs");
-var import_node_path3 = require("node:path");
+var import_node_fs6 = require("node:fs");
+var import_node_path5 = require("node:path");
 
 // engine/src/tl/net.ts
 var import_node_crypto5 = require("node:crypto");
-var import_node_fs4 = require("node:fs");
-var import_node_path2 = require("node:path");
+var import_node_fs5 = require("node:fs");
+var import_node_path4 = require("node:path");
 var MIRRORS = [
   "https://mirrors.mit.edu/CTAN",
   "https://mirrors.rit.edu/CTAN",
@@ -72572,11 +73347,54 @@ async function downloadAll(items, concurrency = 32) {
       if (sha512(data) !== item.sha512)
         throw new NetworkError2(`Checksum mismatch for ${item.url}`);
     }
-    (0, import_node_fs4.mkdirSync)((0, import_node_path2.dirname)(item.dest), { recursive: true });
-    (0, import_node_fs4.writeFileSync)(item.dest, data);
+    (0, import_node_fs5.mkdirSync)((0, import_node_path4.dirname)(item.dest), { recursive: true });
+    (0, import_node_fs5.writeFileSync)(item.dest, data);
     bytes2 += data.length;
   });
   return bytes2;
+}
+async function publishedChecksums(tlnets, timeoutMs = 5e3) {
+  const out = /* @__PURE__ */ new Map();
+  await Promise.all(
+    tlnets.map(async (tlnet) => {
+      try {
+        const res = await get(`${tlnet}/tlpkg/texlive.tlpdb.sha512`, {
+          signal: AbortSignal.timeout(timeoutMs)
+        });
+        if (!res.ok) return;
+        const sum = (await res.text()).trim().split(/\s+/)[0] ?? "";
+        if (/^[0-9a-f]{128}$/.test(sum)) out.set(tlnet, sum);
+      } catch {
+      }
+    })
+  );
+  return out;
+}
+function checksumVotes(sums) {
+  const votes = /* @__PURE__ */ new Map();
+  for (const [tlnet, sha] of sums) {
+    const hosts = votes.get(sha) ?? /* @__PURE__ */ new Set();
+    hosts.add(new URL(tlnet).host);
+    votes.set(sha, hosts);
+  }
+  return votes;
+}
+function confirmedDatabase(good, sums) {
+  const votes = checksumVotes([
+    ...sums,
+    ...good.map((g) => [g.tlnet, g.sha])
+  ]);
+  const ok2 = good.filter((g) => (votes.get(g.sha)?.size ?? 0) >= 2);
+  return ok2.reduce(
+    (a, b) => a === null || b.revision > a.revision ? b : a,
+    null
+  );
+}
+function agreeingRepository(sums, read) {
+  const votes = checksumVotes(sums);
+  for (const [tlnet, sha] of sums)
+    if (!read.has(tlnet) && (votes.get(sha)?.size ?? 0) >= 2) return tlnet;
+  return null;
 }
 
 // engine/src/fonts.ts
@@ -72750,7 +73568,7 @@ var MAX_FONT_BYTES = 32 * 1024 * 1024;
 function safeFontName(name) {
   return /^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,63}$/.test(name) && !name.includes("..");
 }
-var providable = (name) => safeFontName(name.trim()) && name.trim().length > 1 && (0, import_node_path3.extname)(name) !== ".tfm";
+var providable = (name) => safeFontName(name.trim()) && name.trim().length > 1 && (0, import_node_path5.extname)(name) !== ".tfm";
 function googleFamily(name) {
   let n = name.trim();
   if (FONT_FILE.test(n) || /^[A-Za-z0-9]+-[A-Za-z]+$/.test(n)) {
@@ -72795,8 +73613,8 @@ var Fonts = class {
     this.log = log3;
     this.work = work;
     this.ensureProgram = ensureProgram;
-    this.downloads = (0, import_node_path3.join)(texdir, "texmf-dist", "fonts", "truetype", "ofree");
-    this.aliases = (0, import_node_path3.join)(texdir, "texmf-dist", "tex", "latex", "ofree-fonts");
+    this.downloads = (0, import_node_path5.join)(texdir, "texmf-dist", "fonts", "truetype", "ofree");
+    this.aliases = (0, import_node_path5.join)(texdir, "texmf-dist", "tex", "latex", "ofree-fonts");
   }
   repositoryDir;
   env;
@@ -72811,23 +73629,23 @@ var Fonts = class {
   changed = false;
   /** Copies the project's font files where fontconfig and LuaTeX look. Returns how many. */
   async registerRepository(workspace) {
-    (0, import_node_fs5.rmSync)(this.repositoryDir, { recursive: true, force: true });
-    (0, import_node_fs5.mkdirSync)(this.repositoryDir, { recursive: true });
+    (0, import_node_fs6.rmSync)(this.repositoryDir, { recursive: true, force: true });
+    (0, import_node_fs6.mkdirSync)(this.repositoryDir, { recursive: true });
     const files = [];
     let seen = 0;
     const walk = (dir, depth) => {
-      for (const e of (0, import_node_fs5.readdirSync)(dir, { withFileTypes: true })) {
+      for (const e of (0, import_node_fs6.readdirSync)(dir, { withFileTypes: true })) {
         if (++seen > 5e4) return;
         if (e.name.startsWith(".") || e.name === "node_modules") continue;
-        const full = (0, import_node_path3.join)(dir, e.name);
+        const full = (0, import_node_path5.join)(dir, e.name);
         if (e.isDirectory() && depth < 8) walk(full, depth + 1);
-        else if (e.isFile() && FONT_FILE.test(e.name) && (0, import_node_fs5.statSync)(full).size < 64 * 1024 * 1024)
+        else if (e.isFile() && FONT_FILE.test(e.name) && (0, import_node_fs6.statSync)(full).size < 64 * 1024 * 1024)
           files.push(full);
       }
     };
     walk(workspace, 0);
     for (const f of files)
-      (0, import_node_fs5.copyFileSync)(f, (0, import_node_path3.join)(this.repositoryDir, (0, import_node_path3.basename)(f)));
+      (0, import_node_fs6.copyFileSync)(f, (0, import_node_path5.join)(this.repositoryDir, (0, import_node_path5.basename)(f)));
     if (files.length)
       await run("fc-cache", [this.repositoryDir], { env: this.env() });
     this.known = void 0;
@@ -72843,10 +73661,10 @@ var Fonts = class {
     return this.known;
   }
   async available(name) {
-    if ((0, import_node_fs5.existsSync)((0, import_node_path3.join)(this.aliases, fontspecAlias(name, {}).file)))
+    if ((0, import_node_fs6.existsSync)((0, import_node_path5.join)(this.aliases, fontspecAlias(name, {}).file)))
       return true;
     if (FONT_FILE.test(name)) {
-      if ((0, import_node_fs5.existsSync)((0, import_node_path3.join)(this.repositoryDir, name)) || (0, import_node_fs5.existsSync)((0, import_node_path3.join)(this.downloads, name)))
+      if ((0, import_node_fs6.existsSync)((0, import_node_path5.join)(this.repositoryDir, name)) || (0, import_node_fs6.existsSync)((0, import_node_path5.join)(this.downloads, name)))
         return true;
       return (await run("kpsewhich", [name], { env: this.env() })).code === 0;
     }
@@ -72860,9 +73678,9 @@ var Fonts = class {
    */
   async ctexWindows(dir) {
     if (await this.available("SimSun")) return void 0;
-    (0, import_node_fs5.mkdirSync)(dir, { recursive: true });
-    (0, import_node_fs5.writeFileSync)(
-      (0, import_node_path3.join)(dir, "ctex-fontset-windows.def"),
+    (0, import_node_fs6.mkdirSync)(dir, { recursive: true });
+    (0, import_node_fs6.writeFileSync)(
+      (0, import_node_path5.join)(dir, "ctex-fontset-windows.def"),
       [
         "% Written by ofree: the Windows fonts are not available on this",
         "% machine, so ctex's fontset=windows uses the Fandol fonts from TeX Live.",
@@ -72889,7 +73707,7 @@ var Fonts = class {
     const out = [];
     for (const name of names.filter(providable)) {
       if (await this.available(name)) {
-        if ((0, import_node_fs5.existsSync)((0, import_node_path3.join)(this.repositoryDir, name)) || await this.inRepository(name))
+        if ((0, import_node_fs6.existsSync)((0, import_node_path5.join)(this.repositoryDir, name)) || await this.inRepository(name))
           out.push({ name, source: "repository" });
         else out.push({ name, source: "available" });
         continue;
@@ -72901,15 +73719,15 @@ var Fonts = class {
   }
   /** Makes files just added visible to TeX and fontconfig. */
   async refresh() {
-    await run("mktexlsr", [(0, import_node_path3.join)(this.downloads, "..", "..", "..")], {
+    await run("mktexlsr", [(0, import_node_path5.join)(this.downloads, "..", "..", "..")], {
       env: this.env()
     });
-    if ((0, import_node_fs5.existsSync)(this.downloads))
+    if ((0, import_node_fs6.existsSync)(this.downloads))
       await run("fc-cache", [this.downloads], { env: this.env() });
     this.known = void 0;
   }
   async inRepository(name) {
-    if (!(0, import_node_fs5.existsSync)(this.repositoryDir) || (0, import_node_fs5.readdirSync)(this.repositoryDir).length === 0)
+    if (!(0, import_node_fs6.existsSync)(this.repositoryDir) || (0, import_node_fs6.readdirSync)(this.repositoryDir).length === 0)
       return false;
     const r = await run("fc-list", [":", "family", "file"], {
       env: this.env()
@@ -73008,7 +73826,7 @@ var Fonts = class {
     const stem = family.replace(/\s+/g, "");
     const existing = {};
     for (const [, s] of SHAPES3)
-      if ((0, import_node_fs5.existsSync)((0, import_node_path3.join)(this.downloads, `${stem}-${s}.ttf`)))
+      if ((0, import_node_fs6.existsSync)((0, import_node_path5.join)(this.downloads, `${stem}-${s}.ttf`)))
         existing[s] = `${stem}-${s}.ttf`;
     if (existing.Regular) return existing;
     const q = encodeURIComponent(family).replace(/%20/g, "+");
@@ -73028,7 +73846,7 @@ var Fonts = class {
       if (!res.ok) throw new Error(`Google Fonts answered ${res.status}`);
       const styles = parseGoogleCss(await res.text());
       if (!styles.length) continue;
-      (0, import_node_fs5.mkdirSync)(this.downloads, { recursive: true });
+      (0, import_node_fs6.mkdirSync)(this.downloads, { recursive: true });
       const files = {};
       for (const { style, url: url2 } of styles) {
         const r = await get(url2, { signal: AbortSignal.timeout(6e4) });
@@ -73037,7 +73855,7 @@ var Fonts = class {
         if (bytes2.length > MAX_FONT_BYTES || !looksLikeFont(bytes2))
           throw new Error(`${url2}: not a font file`);
         const file = `${stem}-${style}.ttf`;
-        (0, import_node_fs5.writeFileSync)((0, import_node_path3.join)(this.downloads, file), bytes2);
+        (0, import_node_fs6.writeFileSync)((0, import_node_path5.join)(this.downloads, file), bytes2);
         files[style] = file;
       }
       if (!files.Regular) continue;
@@ -73061,34 +73879,34 @@ var Fonts = class {
       sha256,
       MAX_ARCHIVE_BYTES
     );
-    const dir = (0, import_node_path3.join)(this.work, "corefonts", installer);
-    (0, import_node_fs5.rmSync)(dir, { recursive: true, force: true });
-    (0, import_node_fs5.mkdirSync)(dir, { recursive: true });
-    const exe = (0, import_node_path3.join)(dir, `${installer}.exe`);
-    (0, import_node_fs5.writeFileSync)(exe, bytes2);
-    const ttfs = await this.unpack(exe, dir) ? (0, import_node_fs5.readdirSync)(dir).filter((f) => /^[A-Za-z0-9_-]+\.ttf$/i.test(f)) : [];
+    const dir = (0, import_node_path5.join)(this.work, "corefonts", installer);
+    (0, import_node_fs6.rmSync)(dir, { recursive: true, force: true });
+    (0, import_node_fs6.mkdirSync)(dir, { recursive: true });
+    const exe = (0, import_node_path5.join)(dir, `${installer}.exe`);
+    (0, import_node_fs6.writeFileSync)(exe, bytes2);
+    const ttfs = await this.unpack(exe, dir) ? (0, import_node_fs6.readdirSync)(dir).filter((f) => /^[A-Za-z0-9_-]+\.ttf$/i.test(f)) : [];
     if (!ttfs.length)
       throw new Error(
         `${installer}.exe could not be unpacked (7z or cabextract is needed)`
       );
-    (0, import_node_fs5.mkdirSync)(this.downloads, { recursive: true });
+    (0, import_node_fs6.mkdirSync)(this.downloads, { recursive: true });
     for (const f of ttfs)
-      (0, import_node_fs5.copyFileSync)((0, import_node_path3.join)(dir, f), (0, import_node_path3.join)(this.downloads, f.toLowerCase()));
+      (0, import_node_fs6.copyFileSync)((0, import_node_path5.join)(dir, f), (0, import_node_path5.join)(this.downloads, f.toLowerCase()));
     this.changed = true;
     return true;
   }
   /** Downloads Selawik from Microsoft's release (pinned checksum; unzip only reads it). */
   async selawik() {
-    if ((0, import_node_fs5.existsSync)((0, import_node_path3.join)(this.downloads, SELAWIK.files.Regular))) return true;
+    if ((0, import_node_fs6.existsSync)((0, import_node_path5.join)(this.downloads, SELAWIK.files.Regular))) return true;
     const bytes2 = await getPinned(
       SELAWIK.url,
       SELAWIK.sha256,
       MAX_ARCHIVE_BYTES
     );
-    const zip2 = (0, import_node_path3.join)(this.work, "selawik.zip");
-    (0, import_node_fs5.mkdirSync)(this.work, { recursive: true });
-    (0, import_node_fs5.mkdirSync)(this.downloads, { recursive: true });
-    (0, import_node_fs5.writeFileSync)(zip2, bytes2);
+    const zip2 = (0, import_node_path5.join)(this.work, "selawik.zip");
+    (0, import_node_fs6.mkdirSync)(this.work, { recursive: true });
+    (0, import_node_fs6.mkdirSync)(this.downloads, { recursive: true });
+    (0, import_node_fs6.writeFileSync)(zip2, bytes2);
     const r = await run("unzip", [
       "-oqj",
       zip2,
@@ -73102,16 +73920,16 @@ var Fonts = class {
   }
   alias(name, files) {
     if (!safeFontName(name)) return;
-    (0, import_node_fs5.mkdirSync)(this.aliases, { recursive: true });
+    (0, import_node_fs6.mkdirSync)(this.aliases, { recursive: true });
     const { file, text } = fontspecAlias(name, files);
-    (0, import_node_fs5.writeFileSync)((0, import_node_path3.join)(this.aliases, file), text);
+    (0, import_node_fs6.writeFileSync)((0, import_node_path5.join)(this.aliases, file), text);
     this.changed = true;
   }
 };
 
 // engine/src/system.ts
-var import_node_fs6 = require("node:fs");
-var import_node_path4 = require("node:path");
+var import_node_fs7 = require("node:fs");
+var import_node_path6 = require("node:path");
 var PACKAGES = {
   gs: ["ghostscript"],
   inkscape: ["inkscape"],
@@ -73161,9 +73979,9 @@ var SystemPrograms = class {
     this.pending = pending;
     this.log = log3;
     this.warn = warn;
-    const release = (0, import_node_fs6.existsSync)("/etc/os-release") ? (0, import_node_fs6.readFileSync)("/etc/os-release", "utf8") : null;
-    this.dir = (0, import_node_path4.join)(root, osIdentity(release));
-    (0, import_node_fs6.mkdirSync)(pending, { recursive: true });
+    const release = (0, import_node_fs7.existsSync)("/etc/os-release") ? (0, import_node_fs7.readFileSync)("/etc/os-release", "utf8") : null;
+    this.dir = (0, import_node_path6.join)(root, osIdentity(release));
+    (0, import_node_fs7.mkdirSync)(pending, { recursive: true });
   }
   pending;
   log;
@@ -73183,18 +74001,18 @@ var SystemPrograms = class {
         "/lib/aarch64-linux-gnu",
         "/usr/lib/aarch64-linux-gnu"
       ];
-      if (dirs.some((d) => (0, import_node_fs6.existsSync)((0, import_node_path4.join)(d, name)))) return true;
+      if (dirs.some((d) => (0, import_node_fs7.existsSync)((0, import_node_path6.join)(d, name)))) return true;
       return libraryListed((await run("ldconfig", ["-p"])).output, name);
     }
     return (await run(name, ["--version"], { timeoutMs: 2e4 })).code === 0;
   }
   manifestPath(dir = this.dir) {
-    return (0, import_node_path4.join)(dir, "manifest.json");
+    return (0, import_node_path6.join)(dir, "manifest.json");
   }
   manifest(dir = this.dir) {
     try {
       const m = JSON.parse(
-        (0, import_node_fs6.readFileSync)(this.manifestPath(dir), "utf8")
+        (0, import_node_fs7.readFileSync)(this.manifestPath(dir), "utf8")
       );
       return {
         packages: Array.isArray(m.packages) ? m.packages.filter((p) => typeof p === "string") : []
@@ -73210,11 +74028,11 @@ var SystemPrograms = class {
   }
   /** Unpacks every allowed snapshot, leaving files that already exist alone. */
   async restore() {
-    if (!(0, import_node_fs6.existsSync)(this.dir)) return false;
-    const tars = (0, import_node_fs6.readdirSync)(this.dir).filter((f) => /^\d+\.tar$/.test(f));
+    if (!(0, import_node_fs7.existsSync)(this.dir)) return false;
+    const tars = (0, import_node_fs7.readdirSync)(this.dir).filter((f) => /^\d+\.tar$/.test(f));
     let restored = false;
     for (const f of tars) {
-      const tar = (0, import_node_path4.join)(this.dir, f);
+      const tar = (0, import_node_path6.join)(this.dir, f);
       const listing = await run("tar", ["-tf", tar]);
       if (listing.code !== 0 || !snapshotListingAllowed(listing.output)) {
         this.warn(
@@ -73259,8 +74077,8 @@ var SystemPrograms = class {
   /** Installs packages with apt and saves what they added as a snapshot. */
   async install(pkgs, commands) {
     const deadline = Date.now() + INSTALL_LIMIT_MS;
-    const marker2 = (0, import_node_path4.join)(this.pending, "marker");
-    (0, import_node_fs6.writeFileSync)(marker2, "");
+    const marker2 = (0, import_node_path6.join)(this.pending, "marker");
+    (0, import_node_fs7.writeFileSync)(marker2, "");
     const files = /* @__PURE__ */ new Set();
     const add = (output2) => {
       for (const f of output2.split("\n"))
@@ -73276,8 +74094,8 @@ var SystemPrograms = class {
         (await run("ldconfig", ["-p"])).output
       )?.[1];
       if (glut) {
-        const link = (0, import_node_path4.join)((0, import_node_path4.dirname)(glut), "libglut.so.3");
-        await this.root("ln", ["-sf", (0, import_node_path4.basename)(glut), link]);
+        const link = (0, import_node_path6.join)((0, import_node_path6.dirname)(glut), "libglut.so.3");
+        await this.root("ln", ["-sf", (0, import_node_path6.basename)(glut), link]);
         await this.root("ldconfig", []);
         add(link);
       }
@@ -73295,7 +74113,7 @@ var SystemPrograms = class {
     ];
     add(
       (await this.root("find", [
-        ...places.filter(import_node_fs6.existsSync),
+        ...places.filter(import_node_fs7.existsSync),
         "-xdev",
         "-cnewer",
         marker2,
@@ -73315,9 +74133,9 @@ var SystemPrograms = class {
       return;
     }
     const n = Date.now();
-    const listFile = (0, import_node_path4.join)(this.pending, `${n}.list`);
-    (0, import_node_fs6.writeFileSync)(listFile, [...files].join("\n") + "\n");
-    const tar = (0, import_node_path4.join)(this.pending, `${n}.tar`);
+    const listFile = (0, import_node_path6.join)(this.pending, `${n}.list`);
+    (0, import_node_fs7.writeFileSync)(listFile, [...files].join("\n") + "\n");
+    const tar = (0, import_node_path6.join)(this.pending, `${n}.tar`);
     const r = await this.root("tar", [
       "-cf",
       tar,
@@ -73325,7 +74143,7 @@ var SystemPrograms = class {
       "-T",
       listFile
     ]);
-    if (!(0, import_node_fs6.existsSync)(tar)) {
+    if (!(0, import_node_fs7.existsSync)(tar)) {
       this.warn(
         `Could not save a snapshot of ${pkgs.join(", ")}: ${r.output.slice(-200)}`
       );
@@ -73334,7 +74152,7 @@ var SystemPrograms = class {
     await this.root("chmod", ["a+r", tar]);
     const m = this.manifest(this.pending);
     m.packages = [.../* @__PURE__ */ new Set([...m.packages, ...pkgs])];
-    (0, import_node_fs6.writeFileSync)(this.manifestPath(this.pending), JSON.stringify(m));
+    (0, import_node_fs7.writeFileSync)(this.manifestPath(this.pending), JSON.stringify(m));
     this.snapshots++;
   }
   async packageFor(program) {
@@ -73385,12 +74203,12 @@ var SystemPrograms = class {
   /** Moves new snapshots into the cached TeX Live, once it is in place. */
   commit() {
     if (this.snapshots === 0) return;
-    (0, import_node_fs6.mkdirSync)(this.dir, { recursive: true });
+    (0, import_node_fs7.mkdirSync)(this.dir, { recursive: true });
     const kept = this.manifest();
     const made = this.manifest(this.pending);
-    for (const f of (0, import_node_fs6.readdirSync)(this.pending).filter((x) => x.endsWith(".tar")))
-      (0, import_node_fs6.copyFileSync)((0, import_node_path4.join)(this.pending, f), (0, import_node_path4.join)(this.dir, f));
-    (0, import_node_fs6.writeFileSync)(
+    for (const f of (0, import_node_fs7.readdirSync)(this.pending).filter((x) => x.endsWith(".tar")))
+      (0, import_node_fs7.copyFileSync)((0, import_node_path6.join)(this.pending, f), (0, import_node_path6.join)(this.dir, f));
+    (0, import_node_fs7.writeFileSync)(
       this.manifestPath(),
       JSON.stringify({
         packages: [.../* @__PURE__ */ new Set([...kept.packages, ...made.packages])]
@@ -73415,7 +74233,7 @@ async function completeDependencies(tl, seed, log3) {
       if (scanned.has(name)) continue;
       scanned.add(name);
       for (const file of tl.sourceFiles(name, /\.(sty|cls|def|code\.tex)$/)) {
-        for (const req of filesLoadedBy((0, import_node_fs7.readFileSync)(file, "latin1"))) {
+        for (const req of filesLoadedBy((0, import_node_fs8.readFileSync)(file, "latin1"))) {
           const owner = index.get(req) ?? (req.startsWith("tikzlibrary") ? index.get(req.replace(/^tikzlibrary/, "pgflibrary")) : void 0);
           if (owner && !tl.installedPackages().has(owner)) wanted.add(owner);
         }
@@ -73538,20 +74356,20 @@ function makeRecovery(ctx) {
 }
 
 // engine/src/state.ts
-var import_node_fs8 = require("node:fs");
+var import_node_fs9 = require("node:fs");
 var import_node_os4 = require("node:os");
-var import_node_path5 = require("node:path");
+var import_node_path7 = require("node:path");
 var STATE_VERSION = 1;
 function enginePaths(env2) {
-  const work = (0, import_node_path5.join)(env2["RUNNER_TEMP"] || (0, import_node_os4.tmpdir)(), "ofree");
+  const work = (0, import_node_path7.join)(env2["RUNNER_TEMP"] || (0, import_node_os4.tmpdir)(), "ofree");
   return {
     work,
-    repo: (0, import_node_path5.join)(work, "repo"),
-    texdir: env2["OFREE_TEXDIR"] || (0, import_node_path5.join)((0, import_node_os4.homedir)(), ".ofree", "texlive"),
-    state: (0, import_node_path5.join)(work, "state.json")
+    repo: (0, import_node_path7.join)(work, "repo"),
+    texdir: env2["OFREE_TEXDIR"] || (0, import_node_path7.join)((0, import_node_os4.homedir)(), ".ofree", "texlive"),
+    state: (0, import_node_path7.join)(work, "state.json")
   };
 }
-var projectDir = (paths, project) => project === "" ? paths.repo : (0, import_node_path5.join)(paths.repo, ...project.split("/"));
+var projectDir = (paths, project) => project === "" ? paths.repo : (0, import_node_path7.join)(paths.repo, ...project.split("/"));
 function newState(inputs, startedAt) {
   return {
     v: STATE_VERSION,
@@ -73582,14 +74400,14 @@ function newState(inputs, startedAt) {
   };
 }
 function writeState(paths, state3) {
-  (0, import_node_fs8.mkdirSync)(paths.work, { recursive: true });
+  (0, import_node_fs9.mkdirSync)(paths.work, { recursive: true });
   const tmp = `${paths.state}.tmp`;
-  (0, import_node_fs8.writeFileSync)(tmp, JSON.stringify(state3));
-  (0, import_node_fs8.renameSync)(tmp, paths.state);
+  (0, import_node_fs9.writeFileSync)(tmp, JSON.stringify(state3));
+  (0, import_node_fs9.renameSync)(tmp, paths.state);
 }
 function readState(paths) {
-  if (!(0, import_node_fs8.existsSync)(paths.state)) return null;
-  const value = JSON.parse((0, import_node_fs8.readFileSync)(paths.state, "utf8"));
+  if (!(0, import_node_fs9.existsSync)(paths.state)) return null;
+  const value = JSON.parse((0, import_node_fs9.readFileSync)(paths.state, "utf8"));
   if (value === null || typeof value !== "object" || value.v !== STATE_VERSION)
     throw new Error("state.json has an unknown shape");
   return value;
@@ -73600,50 +74418,12 @@ function fail(state3, failure) {
 var shouldBuild = (state3) => state3.failure === null && !state3.up_to_date && state3.plan !== null;
 
 // engine/src/stages/texlive.ts
+var import_node_fs11 = require("node:fs");
+var import_node_path9 = require("node:path");
+
+// engine/src/tl/texlive.ts
 var import_node_fs10 = require("node:fs");
 var import_node_path8 = require("node:path");
-
-// engine/src/tl/texlive.ts
-var import_node_fs9 = require("node:fs");
-var import_node_path7 = require("node:path");
-
-// engine/src/env.ts
-var import_node_path6 = require("node:path");
-var KEPT = [
-  "PATH",
-  "HOME",
-  "LANG",
-  "LC_ALL",
-  "LC_CTYPE",
-  "TZ",
-  "TMPDIR",
-  "USER"
-];
-function texEnv(from, tree) {
-  const env2 = {};
-  for (const name of KEPT) {
-    const value = from[name];
-    if (value !== void 0) env2[name] = value;
-  }
-  if (!tree) return env2;
-  env2["PATH"] = `${tree.bin}${import_node_path6.delimiter}${env2["PATH"] ?? "/usr/bin:/bin"}`;
-  env2["PAR_GLOBAL_TEMP"] = `${tree.texdir}/.ofree/par`;
-  env2["max_print_line"] = "10000";
-  env2["error_line"] = "254";
-  env2["half_error_line"] = "238";
-  if (tree.extraTexInputs.length)
-    env2["TEXINPUTS"] = [...tree.extraTexInputs, ""].join(import_node_path6.delimiter);
-  if (tree.extraFontDirs.length)
-    env2["OSFONTDIR"] = tree.extraFontDirs.join(import_node_path6.delimiter);
-  if (tree.fontconfigFile) env2["FONTCONFIG_FILE"] = tree.fontconfigFile;
-  if (tree.sourceDateEpoch !== null) {
-    env2["SOURCE_DATE_EPOCH"] = String(tree.sourceDateEpoch);
-    env2["FORCE_SOURCE_DATE"] = "1";
-  }
-  return env2;
-}
-
-// engine/src/tl/texlive.ts
 function texliveArch() {
   if (process.platform === "linux")
     return process.arch === "arm64" ? "aarch64-linux" : "x86_64-linux";
@@ -73659,8 +74439,8 @@ var TexLive = class {
     this.arch = arch2;
     this.work = work;
     this.year = year;
-    this.bin = (0, import_node_path7.join)(texdir, "bin", arch2);
-    this.repo = (0, import_node_path7.join)(work, "repo-tlnet");
+    this.bin = (0, import_node_path8.join)(texdir, "bin", arch2);
+    this.repo = (0, import_node_path8.join)(work, "repo-tlnet");
     this.loadManifest();
   }
   texdir;
@@ -73696,7 +74476,7 @@ var TexLive = class {
   repo;
   /** The health check after a restore: tlmgr is there and the manifest lists packages. */
   get present() {
-    return (0, import_node_fs9.existsSync)((0, import_node_path7.join)(this.bin, "tlmgr")) && this.installed.size > 0;
+    return (0, import_node_fs10.existsSync)((0, import_node_path8.join)(this.bin, "tlmgr")) && this.installed.size > 0;
   }
   get mirror() {
     return this.tlnet;
@@ -73707,7 +74487,7 @@ var TexLive = class {
   /** Absolute paths of a package's installed run files with the given extensions. */
   sourceFiles(pkg, extensions) {
     const files = this.db?.packages.get(pkg)?.runfiles ?? [];
-    return files.filter((f) => extensions.test(f)).map((f) => (0, import_node_path7.join)(this.texdir, f)).filter((f) => (0, import_node_fs9.existsSync)(f));
+    return files.filter((f) => extensions.test(f)).map((f) => (0, import_node_path8.join)(this.texdir, f)).filter((f) => (0, import_node_fs10.existsSync)(f));
   }
   /** The environment every TeX Live program runs with. */
   env() {
@@ -73716,12 +74496,12 @@ var TexLive = class {
       texdir: this.texdir,
       extraTexInputs: this.extraTexInputs,
       extraFontDirs: this.extraFontDirs,
-      fontconfigFile: (0, import_node_fs9.existsSync)(this.fontconfigFile()) ? this.fontconfigFile() : null,
+      fontconfigFile: (0, import_node_fs10.existsSync)(this.fontconfigFile()) ? this.fontconfigFile() : null,
       sourceDateEpoch: this.sourceDateEpoch
     });
   }
   fontconfigFile() {
-    return (0, import_node_path7.join)(this.texdir, ".ofree", "fonts.conf");
+    return (0, import_node_path8.join)(this.texdir, ".ofree", "fonts.conf");
   }
   /**
    * XeTeX finds fonts by name through fontconfig, which does not know TeX
@@ -73729,13 +74509,13 @@ var TexLive = class {
    * system fonts still work) and keep fontconfig's cache inside the cached tree.
    */
   async ensureFontconfig() {
-    const cacheDir = (0, import_node_path7.join)(this.texdir, ".ofree", "fontconfig");
+    const cacheDir = (0, import_node_path8.join)(this.texdir, ".ofree", "fontconfig");
     const dirs = ["opentype", "truetype"].map(
-      (d) => (0, import_node_path7.join)(this.texdir, "texmf-dist", "fonts", d)
+      (d) => (0, import_node_path8.join)(this.texdir, "texmf-dist", "fonts", d)
     );
-    (0, import_node_fs9.mkdirSync)(cacheDir, { recursive: true });
+    (0, import_node_fs10.mkdirSync)(cacheDir, { recursive: true });
     const xml = (s) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-    (0, import_node_fs9.writeFileSync)(
+    (0, import_node_fs10.writeFileSync)(
       this.fontconfigFile(),
       [
         `<?xml version="1.0"?>`,
@@ -73750,22 +74530,22 @@ var TexLive = class {
         ``
       ].join("\n")
     );
-    if (this.changed || (0, import_node_fs9.readdirSync)(cacheDir).length === 0) {
+    if (this.changed || (0, import_node_fs10.readdirSync)(cacheDir).length === 0) {
       await run(
         "fc-cache",
-        dirs.filter((d) => (0, import_node_fs9.existsSync)(d)),
+        dirs.filter((d) => (0, import_node_fs10.existsSync)(d)),
         { env: this.env() }
       );
     }
   }
   manifestPath() {
-    return (0, import_node_path7.join)(this.texdir, ".ofree", "manifest.json");
+    return (0, import_node_path8.join)(this.texdir, ".ofree", "manifest.json");
   }
   loadManifest() {
-    if (!(0, import_node_fs9.existsSync)(this.manifestPath())) return;
+    if (!(0, import_node_fs10.existsSync)(this.manifestPath())) return;
     try {
       const m = JSON.parse(
-        (0, import_node_fs9.readFileSync)(this.manifestPath(), "utf8")
+        (0, import_node_fs10.readFileSync)(this.manifestPath(), "utf8")
       );
       if (typeof m.release === "number" && Array.isArray(m.packages)) {
         this.release = m.release;
@@ -73777,20 +74557,27 @@ var TexLive = class {
     }
   }
   saveManifest() {
-    (0, import_node_fs9.mkdirSync)((0, import_node_path7.join)(this.texdir, ".ofree"), { recursive: true });
+    (0, import_node_fs10.mkdirSync)((0, import_node_path8.join)(this.texdir, ".ofree"), { recursive: true });
     const m = {
       release: this.release,
       packages: [...this.installed].sort()
     };
-    (0, import_node_fs9.writeFileSync)(this.manifestPath(), JSON.stringify(m, null, 1));
+    (0, import_node_fs10.writeFileSync)(this.manifestPath(), JSON.stringify(m, null, 1));
   }
-  /** The package database and file index, fetched once per run from one mirror. */
+  /**
+   * The package database and file index, fetched once per run. Each mirror's database must
+   * match the checksum it publishes, and the one used must match the checksum another mirror
+   * publishes too: one mirror alone cannot hand the engine a database of its choosing.
+   */
   async database() {
     if (this.db && this.index) return { db: this.db, index: this.index };
     const failures = /* @__PURE__ */ new Map();
-    let ranked = await rankMirrors(tlnetCandidates(this.year), 3, failures);
-    if (ranked.length === 0 && this.year)
-      ranked = await rankMirrors(tlnetCandidates(), 3, failures);
+    let pool2 = tlnetCandidates(this.year);
+    let ranked = await rankMirrors(pool2, 3, failures);
+    if (ranked.length === 0 && this.year) {
+      pool2 = tlnetCandidates();
+      ranked = await rankMirrors(pool2, 3, failures);
+    }
     if (ranked.length === 0) {
       throw new NetworkError2(
         `No TeX Live repository answered: ${[...failures].map(([url2, why]) => `${new URL(url2).host} (${why})`).join(", ")}`
@@ -73798,9 +74585,10 @@ var TexLive = class {
     }
     const t0 = performance.now();
     const good = [];
-    const tasks = ranked.map(async (tlnet, i) => {
-      const dir = (0, import_node_path7.join)(this.work, "tlpdb", String(i));
-      (0, import_node_fs9.mkdirSync)(dir, { recursive: true });
+    let n = 0;
+    const read = async (tlnet) => {
+      const dir = (0, import_node_path8.join)(this.work, "tlpdb", String(n++));
+      (0, import_node_fs10.mkdirSync)(dir, { recursive: true });
       const [xz, sum, asc] = await Promise.all(
         [
           "texlive.tlpdb.xz",
@@ -73810,27 +74598,31 @@ var TexLive = class {
       );
       if (!xz || !sum || !asc)
         throw new NetworkError2(`${tlnet}: incomplete package database`);
-      (0, import_node_fs9.writeFileSync)((0, import_node_path7.join)(dir, "texlive.tlpdb.xz"), xz);
-      (0, import_node_fs9.writeFileSync)((0, import_node_path7.join)(dir, "texlive.tlpdb.sha512"), sum);
-      (0, import_node_fs9.writeFileSync)((0, import_node_path7.join)(dir, "texlive.tlpdb.sha512.asc"), asc);
-      const unxz = await run("xz", ["-dkf", (0, import_node_path7.join)(dir, "texlive.tlpdb.xz")]);
+      (0, import_node_fs10.writeFileSync)((0, import_node_path8.join)(dir, "texlive.tlpdb.xz"), xz);
+      (0, import_node_fs10.writeFileSync)((0, import_node_path8.join)(dir, "texlive.tlpdb.sha512"), sum);
+      (0, import_node_fs10.writeFileSync)((0, import_node_path8.join)(dir, "texlive.tlpdb.sha512.asc"), asc);
+      const unxz = await run("xz", ["-dkf", (0, import_node_path8.join)(dir, "texlive.tlpdb.xz")]);
       if (unxz.code !== 0)
         throw new Error(
           `Could not decompress the package database: ${unxz.output}`
         );
-      const raw = (0, import_node_fs9.readFileSync)((0, import_node_path7.join)(dir, "texlive.tlpdb"));
-      if (sha512(raw) !== sum.toString("utf8").trim().split(/\s+/)[0])
+      const raw = (0, import_node_fs10.readFileSync)((0, import_node_path8.join)(dir, "texlive.tlpdb"));
+      const sha = sha512(raw);
+      if (sha !== sum.toString("utf8").trim().split(/\s+/)[0])
         throw new Error(`${tlnet}: checksum mismatch`);
       const candidate = {
         tlnet,
         dir,
         raw,
+        sha,
         revision: tlpdbRevision(raw.toString("utf8", 0, 2e4))
       };
       good.push(candidate);
       return candidate;
-    });
+    };
+    const tasks = ranked.map(read);
     for (const t of tasks) t.catch(() => void 0);
+    const others = publishedChecksums(pool2.filter((t) => !ranked.includes(t)));
     try {
       await Promise.any(tasks);
     } catch {
@@ -73842,19 +74634,38 @@ var TexLive = class {
       Promise.allSettled(tasks),
       new Promise((r) => setTimeout(r, 2e3))
     ]);
-    const best = good.reduce((a, b) => b.revision > a.revision ? b : a);
+    const sums = await others;
+    let best = confirmedDatabase(good, sums);
+    if (!best) {
+      await Promise.allSettled(tasks);
+      best = confirmedDatabase(good, sums);
+    }
+    if (!best) {
+      const agreeing = agreeingRepository(
+        sums,
+        new Set(good.map((g) => g.tlnet))
+      );
+      if (agreeing) {
+        await read(agreeing).catch(() => void 0);
+        best = confirmedDatabase(good, sums);
+      }
+    }
+    if (!best)
+      throw new NetworkError2(
+        `No two TeX Live mirrors agree on the package database (${good.map((g) => `${new URL(g.tlnet).host} ${g.sha.slice(0, 12)}`).join(", ") || "none read"}; ${sums.size} other checksums)`
+      );
     this.log(
-      `Package database: ${best.tlnet} (revision ${best.revision}; compared ${good.map((g) => g.revision).join(", ")}) in ${seconds(t0)} s`
+      `Package database: ${best.tlnet} (revision ${best.revision}, checksum confirmed by ${checksumVotes([...sums, ...good.map((g) => [g.tlnet, g.sha])]).get(best.sha)?.size ?? 0} hosts; compared ${good.map((g) => g.revision).join(", ")}) in ${seconds(t0)} s`
     );
-    const tlpkg = (0, import_node_path7.join)(this.repo, "tlpkg");
-    (0, import_node_fs9.mkdirSync)(tlpkg, { recursive: true });
+    const tlpkg = (0, import_node_path8.join)(this.repo, "tlpkg");
+    (0, import_node_fs10.mkdirSync)(tlpkg, { recursive: true });
     for (const f of [
       "texlive.tlpdb",
       "texlive.tlpdb.xz",
       "texlive.tlpdb.sha512",
       "texlive.tlpdb.sha512.asc"
     ]) {
-      (0, import_node_fs9.writeFileSync)((0, import_node_path7.join)(tlpkg, f), (0, import_node_fs9.readFileSync)((0, import_node_path7.join)(best.dir, f)));
+      (0, import_node_fs10.writeFileSync)((0, import_node_path8.join)(tlpkg, f), (0, import_node_fs10.readFileSync)((0, import_node_path8.join)(best.dir, f)));
     }
     this.tlnet = best.tlnet;
     this.db = parseTlpdb(best.raw.toString("utf8"));
@@ -73866,8 +74677,8 @@ var TexLive = class {
     const items = [];
     for (const name of names) {
       const pkg = db.packages.get(name);
-      const dest = (0, import_node_path7.join)(this.repo, "archive", `${name}.tar.xz`);
-      if (!pkg || (0, import_node_fs9.existsSync)(dest)) continue;
+      const dest = (0, import_node_path8.join)(this.repo, "archive", `${name}.tar.xz`);
+      if (!pkg || (0, import_node_fs10.existsSync)(dest)) continue;
       items.push({
         url: `${this.tlnet}/archive/${name}.tar.xz`,
         dest,
@@ -73914,16 +74725,16 @@ var TexLive = class {
   updateInstalled() {
     return this.mutex.lock(async () => {
       const { db } = await this.database();
-      const localDb = (0, import_node_path7.join)(this.texdir, "tlpkg", "texlive.tlpdb");
-      if (!(0, import_node_fs9.existsSync)(localDb)) return [];
-      const local = parseTlpdb((0, import_node_fs9.readFileSync)(localDb, "utf8"));
+      const localDb = (0, import_node_path8.join)(this.texdir, "tlpkg", "texlive.tlpdb");
+      if (!(0, import_node_fs10.existsSync)(localDb)) return [];
+      const local = parseTlpdb((0, import_node_fs10.readFileSync)(localDb, "utf8"));
       const outdated = [...this.installed].filter(
         (n) => !n.startsWith("texlive.infra") && (db.packages.get(n)?.revision ?? 0) > (local.packages.get(n)?.revision ?? Infinity)
       );
       if (outdated.length === 0) return [];
       await this.prefetch(outdated);
       const r = await run(
-        (0, import_node_path7.join)(this.bin, "tlmgr"),
+        (0, import_node_path8.join)(this.bin, "tlmgr"),
         ["--repository", this.repo, "update", ...outdated],
         {
           env: this.env()
@@ -73942,8 +74753,8 @@ ${tail(r.output)}`
   }
   /** Sets the current installation aside so a fresh one can be installed. */
   discard() {
-    if ((0, import_node_fs9.existsSync)(this.texdir))
-      (0, import_node_fs9.renameSync)(this.texdir, `${this.texdir}.old-${Date.now()}`);
+    if ((0, import_node_fs10.existsSync)(this.texdir))
+      (0, import_node_fs10.renameSync)(this.texdir, `${this.texdir}.old-${Date.now()}`);
     this.installed = /* @__PURE__ */ new Set();
     this.release = 0;
   }
@@ -73967,9 +74778,9 @@ ${tail(output2, 15)}`
       this.prefetch(/* @__PURE__ */ new Set([...basic, ...wanted])),
       this.fetchInstaller()
     ]);
-    const profile = (0, import_node_path7.join)(this.work, "texlive.profile");
+    const profile = (0, import_node_path8.join)(this.work, "texlive.profile");
     const t = this.texdir;
-    (0, import_node_fs9.writeFileSync)(
+    (0, import_node_fs10.writeFileSync)(
       profile,
       [
         "selected_scheme scheme-basic",
@@ -73997,7 +74808,7 @@ ${tail(output2, 15)}`
     const installTl = (extra) => run(
       "perl",
       [
-        (0, import_node_path7.join)(this.work, "installer", "install-tl"),
+        (0, import_node_path8.join)(this.work, "installer", "install-tl"),
         "-no-gui",
         "-profile",
         profile,
@@ -74021,11 +74832,11 @@ ${tail(r.output)}`);
     this.saveManifest();
   }
   async fetchInstaller() {
-    const dir = (0, import_node_path7.join)(this.work, "installer");
-    if ((0, import_node_fs9.existsSync)((0, import_node_path7.join)(dir, "install-tl"))) return;
-    (0, import_node_fs9.mkdirSync)(dir, { recursive: true });
-    const tgz = (0, import_node_path7.join)(this.work, "install-tl-unx.tar.gz");
-    (0, import_node_fs9.writeFileSync)(tgz, await fetchBytes(`${this.tlnet}/install-tl-unx.tar.gz`));
+    const dir = (0, import_node_path8.join)(this.work, "installer");
+    if ((0, import_node_fs10.existsSync)((0, import_node_path8.join)(dir, "install-tl"))) return;
+    (0, import_node_fs10.mkdirSync)(dir, { recursive: true });
+    const tgz = (0, import_node_path8.join)(this.work, "install-tl-unx.tar.gz");
+    (0, import_node_fs10.writeFileSync)(tgz, await fetchBytes(`${this.tlnet}/install-tl-unx.tar.gz`));
     const r = await run("tar", [
       "-xzf",
       tgz,
@@ -74041,7 +74852,7 @@ ${tail(r.output)}`);
   async tlmgrInstall(names) {
     if (names.length === 0) return;
     await this.prefetch(names);
-    const tlmgr = (0, import_node_path7.join)(this.bin, "tlmgr");
+    const tlmgr = (0, import_node_path8.join)(this.bin, "tlmgr");
     const install = (extra = []) => run(tlmgr, [...extra, "--repository", this.repo, "install", ...names], {
       env: this.env()
     });
@@ -74092,7 +74903,7 @@ ${tail(r.output)}`
   async ensureFormats(engines) {
     const wanted = new Set(engines);
     return this.mutex.lock(async () => {
-      const kanjix = (0, import_node_path7.join)(
+      const kanjix = (0, import_node_path8.join)(
         this.texdir,
         "texmf-var",
         "fonts",
@@ -74101,14 +74912,14 @@ ${tail(r.output)}`
         "updmap",
         "kanjix.map"
       );
-      const map = (0, import_node_fs9.existsSync)(kanjix) ? (0, import_node_fs9.readFileSync)(kanjix, "utf8") : "";
+      const map = (0, import_node_fs10.existsSync)(kanjix) ? (0, import_node_fs10.readFileSync)(kanjix, "utf8") : "";
       for (const engine of wanted) {
         const base = engine === "platex" ? "rml" : engine === "uplatex" ? "uprml-h" : void 0;
         if (base && !new RegExp(`^${base}\\s`, "m").test(map))
           this.mapsDirty = true;
       }
       if (this.mapsDirty) {
-        const r = await run((0, import_node_path7.join)(this.bin, "updmap-sys"), [], {
+        const r = await run((0, import_node_path8.join)(this.bin, "updmap-sys"), [], {
           env: this.env()
         });
         if (r.code !== 0) this.log(`updmap-sys failed:
@@ -74116,14 +74927,14 @@ ${tail(r.output, 15)}`);
         this.mapsDirty = false;
         this.changed = true;
       }
-      const web2c = (0, import_node_path7.join)(this.texdir, "texmf-var", "web2c");
+      const web2c = (0, import_node_path8.join)(this.texdir, "texmf-var", "web2c");
       for (const engine of wanted) {
-        const exists2 = (0, import_node_fs9.existsSync)(web2c) && (0, import_node_fs9.readdirSync)(web2c).some(
-          (d) => (0, import_node_fs9.existsSync)((0, import_node_path7.join)(web2c, d, `${engine}.fmt`))
+        const exists2 = (0, import_node_fs10.existsSync)(web2c) && (0, import_node_fs10.readdirSync)(web2c).some(
+          (d) => (0, import_node_fs10.existsSync)((0, import_node_path8.join)(web2c, d, `${engine}.fmt`))
         );
         if (exists2 && !this.formatsDirty) continue;
         const r = await run(
-          (0, import_node_path7.join)(this.bin, "fmtutil-sys"),
+          (0, import_node_path8.join)(this.bin, "fmtutil-sys"),
           ["--byfmt", engine],
           { env: this.env() }
         );
@@ -74150,17 +74961,17 @@ function openTexLive(paths, state3, log3, warn = log3) {
   tl.log = log3;
   tl.sourceDateEpoch = state3.plan?.commit_time ?? null;
   const system = new SystemPrograms(
-    (0, import_node_path8.join)(paths.texdir, ".ofree", "system"),
-    (0, import_node_path8.join)(paths.work, "system"),
+    (0, import_node_path9.join)(paths.texdir, ".ofree", "system"),
+    (0, import_node_path9.join)(paths.work, "system"),
     log3,
     warn
   );
   const fonts = new Fonts(
     paths.texdir,
-    (0, import_node_path8.join)(paths.work, "repository-fonts"),
+    (0, import_node_path9.join)(paths.work, "repository-fonts"),
     () => tl.env(),
     log3,
-    (0, import_node_path8.join)(paths.work, "fonts"),
+    (0, import_node_path9.join)(paths.work, "fonts"),
     async (program) => {
       await system.ensure([program]);
       system.commit();
@@ -74168,8 +74979,8 @@ function openTexLive(paths, state3, log3, warn = log3) {
     }
   );
   tl.extraFontDirs = [fonts.repositoryDir];
-  const overrides = (0, import_node_path8.join)(paths.work, "texinputs");
-  if ((0, import_node_fs10.existsSync)(overrides)) tl.extraTexInputs = [overrides];
+  const overrides = (0, import_node_path9.join)(paths.work, "texinputs");
+  if ((0, import_node_fs11.existsSync)(overrides)) tl.extraTexInputs = [overrides];
   return { tl, fonts, system };
 }
 function installFailure(err) {
@@ -74212,7 +75023,7 @@ async function texliveStage(ctx, state3) {
     ctx.warn(
       `The cached TeX Live ${restored.key} is incomplete; installing it again`
     );
-    (0, import_node_fs10.rmSync)(ctx.paths.texdir, { recursive: true, force: true });
+    (0, import_node_fs11.rmSync)(ctx.paths.texdir, { recursive: true, force: true });
     cache.result = "corrupt";
     cache.corrupt_key = restored.key;
     ({ tl, fonts, system } = openTexLive(ctx.paths, state3, ctx.log, ctx.warn));
@@ -74254,7 +75065,7 @@ async function texliveStage(ctx, state3) {
     const named = [...new Set(docs.flatMap((d) => Object.keys(d.fonts)))];
     const outcomes = await fonts.provide(named);
     if (docs.some((d) => d.ctexWindows)) {
-      const ctex = await fonts.ctexWindows((0, import_node_path8.join)(ctx.paths.work, "texinputs"));
+      const ctex = await fonts.ctexWindows((0, import_node_path9.join)(ctx.paths.work, "texinputs"));
       if (ctex) outcomes.push(ctex);
     }
     for (const f of outcomes) {
@@ -74284,6 +75095,7 @@ async function texliveStage(ctx, state3) {
 
 // engine/src/stages/compile.ts
 var DOCUMENT_TIME_LIMIT_MS = 10 * 6e4;
+var limitText = (ms) => ms % 6e4 === 0 ? `${ms / 6e4} minute${ms === 6e4 ? "" : "s"}` : `${Math.round(ms / 1e3)} seconds`;
 var LOG_TAIL_LINES = 200;
 var SHELL = {
   off: "off",
@@ -74292,7 +75104,7 @@ var SHELL = {
 };
 function outcome(r, state3) {
   const d = r.doc;
-  const readable = readableLog(r.output);
+  const readable = readableLog(r.tail);
   return {
     root: d.root,
     main: d.main,
@@ -74334,26 +75146,48 @@ async function compileStage(ctx, state3) {
     fontOutcomes: [],
     log: ctx.log
   });
-  (0, import_node_fs11.mkdirSync)(ctx.paths.work, { recursive: true });
-  const extraRc = (0, import_node_path9.join)(ctx.paths.work, "ofree.latexmkrc");
-  (0, import_node_fs11.writeFileSync)(extraRc, EXTRA_LATEXMKRC);
+  (0, import_node_fs12.mkdirSync)(ctx.paths.work, { recursive: true });
+  const extraRc = (0, import_node_path10.join)(ctx.paths.work, "ofree.latexmkrc");
+  (0, import_node_fs12.writeFileSync)(extraRc, EXTRA_LATEXMKRC);
+  const workspace = projectDir(ctx.paths, state3.inputs.project);
+  const stubDir = (0, import_node_path10.join)(ctx.paths.work, "stubs");
+  const guardPath = (0, import_node_path10.join)(ctx.paths.work, "ofree-guard.lua");
+  (0, import_node_fs12.writeFileSync)(
+    guardPath,
+    luaGuard({
+      read: [
+        workspace,
+        ctx.paths.texdir,
+        stubDir,
+        (0, import_node_path10.join)(ctx.paths.work, "texinputs"),
+        (0, import_node_path10.join)(ctx.paths.work, "repository-fonts"),
+        ...SYSTEM_FONT_DIRS
+      ],
+      // The project (a document writes its own outputs and temporaries) and TEXMFVAR
+      // (tl/texlive.ts: luaotfload's font cache, which needs more of it than its own folder).
+      // TEXMFVAR is on TeX's search path and saved with the tree, so cache.ts keeps only the
+      // Lua caches there after every restore and before every save (pruneUserVar, ENG-14).
+      write: [workspace, (0, import_node_path10.join)(ctx.paths.texdir, "texmf-uservar")]
+    })
+  );
+  const limit = ctx.documentTimeLimitMs ?? DOCUMENT_TIME_LIMIT_MS;
   const opts = {
     shellEscape: state3.settings.shellEscape,
     stopOnFirstError: state3.settings.stopOnFirstError,
     concurrency: Math.max(1, (0, import_node_os5.cpus)().length),
     extraRc,
-    stubDir: (0, import_node_path9.join)(ctx.paths.work, "stubs"),
-    timeLimitMs: DOCUMENT_TIME_LIMIT_MS,
+    luaGuard: guardPath,
+    stubDir,
+    timeLimitMs: limit,
     log: ctx.log
   };
-  const workspace = projectDir(ctx.paths, state3.inputs.project);
   let results;
   try {
     results = await compileAll(
       workspace,
       plan.documents,
       opts,
-      () => tl.env(),
+      () => documentEnv(tl.env()),
       recovery
     );
   } catch (err) {
@@ -74394,7 +75228,7 @@ async function compileStage(ctx, state3) {
   if (late)
     fail(state3, {
       code: "timeout",
-      message: `${late.doc.root} did not finish within ${DOCUMENT_TIME_LIMIT_MS / 6e4} minutes`
+      message: `${late.doc.root} did not finish within ${limitText(limit)}`
     });
   state3.timings["compile"] = seconds(t);
   return state3;
@@ -74478,22 +75312,22 @@ async function tidyCache(caches, ref, state3, log3) {
 }
 
 // engine/src/stages/prepare.ts
-var import_node_fs14 = require("node:fs");
-var import_node_path11 = require("node:path");
+var import_node_fs15 = require("node:fs");
+var import_node_path12 = require("node:path");
 
 // engine/src/disk-files.ts
-var import_node_fs12 = require("node:fs");
-var import_node_path10 = require("node:path");
+var import_node_fs13 = require("node:fs");
+var import_node_path11 = require("node:path");
 var MAX_TEXT_BYTES = 4 * 1024 * 1024;
 var MAX_FILES = 5e4;
 function diskFiles(root) {
   const files = [];
   const walk = (dir, rel) => {
-    for (const e of (0, import_node_fs12.readdirSync)(dir, { withFileTypes: true })) {
+    for (const e of (0, import_node_fs13.readdirSync)(dir, { withFileTypes: true })) {
       if (files.length >= MAX_FILES) return;
       if (e.name === ".git") continue;
       const path12 = rel ? `${rel}/${e.name}` : e.name;
-      if (e.isDirectory()) walk((0, import_node_path10.join)(dir, e.name), path12);
+      if (e.isDirectory()) walk((0, import_node_path11.join)(dir, e.name), path12);
       else if (e.isFile()) files.push(path12);
     }
   };
@@ -74510,16 +75344,16 @@ function diskFiles(root) {
     read: (path12) => {
       const p = inside(path12);
       if (p === null) return void 0;
-      const abs = (0, import_node_path10.join)(root, ...p.split("/"));
-      const stat2 = (0, import_node_fs12.lstatSync)(abs);
+      const abs = (0, import_node_path11.join)(root, ...p.split("/"));
+      const stat2 = (0, import_node_fs13.lstatSync)(abs);
       if (!stat2.isFile() || stat2.size > MAX_TEXT_BYTES) return void 0;
-      return (0, import_node_fs12.readFileSync)(abs, "utf8");
+      return (0, import_node_fs13.readFileSync)(abs, "utf8");
     }
   };
 }
 
 // engine/src/git.ts
-var import_node_fs13 = require("node:fs");
+var import_node_fs14 = require("node:fs");
 function gitEnv(remote, token) {
   const env2 = {
     PATH: process.env["PATH"] ?? "/usr/bin:/bin",
@@ -74542,8 +75376,8 @@ var MISSING = /not our ref|couldn't find remote ref|no such remote ref|unadverti
 async function fetchSource(spec) {
   const env2 = gitEnv(spec.remote, spec.token);
   const git = (args, timeoutMs = 12e4) => run("git", ["-C", spec.dir, ...args], { env: env2, timeoutMs });
-  (0, import_node_fs13.rmSync)(spec.dir, { recursive: true, force: true });
-  (0, import_node_fs13.mkdirSync)(spec.dir, { recursive: true });
+  (0, import_node_fs14.rmSync)(spec.dir, { recursive: true, force: true });
+  (0, import_node_fs14.mkdirSync)(spec.dir, { recursive: true });
   const steps = [
     ["init", "-q"],
     ["remote", "add", "origin", spec.remote],
@@ -74629,7 +75463,7 @@ async function projectBlobs(dir, sha, project) {
 }
 
 // engine/src/settings.ts
-var SETTINGS_PATH = ".ofree/project.json";
+var SETTINGS_PATH = PROJECT_JSON;
 var SETTINGS_SCHEMA = 1;
 var DEFAULT_SETTINGS = {
   main: null,
@@ -74713,53 +75547,6 @@ function readSettings(text, currentYear) {
 
 // engine/src/stages/prepare.ts
 var REPORT_PATH = ".ofree/build.json";
-function chooseDocuments(files, settings) {
-  const texFiles = listTexFiles(files);
-  const candidates = findRoots(files, texFiles);
-  if (settings.main !== null) {
-    const main2 = normalize(settings.main);
-    if (main2 === null || main2 === "." || !main2.endsWith(".tex") || !files.exists(main2))
-      return {
-        ok: false,
-        failure: {
-          code: "no_root",
-          message: `The main document set in ${SETTINGS_PATH}, ${settings.main}, is not a .tex file of the project`,
-          candidates
-        }
-      };
-    return {
-      ok: true,
-      main: [main2],
-      others: candidates.filter((c) => c !== main2),
-      reason: `set in ${SETTINGS_PATH}`
-    };
-  }
-  if (candidates.length === 0)
-    return {
-      ok: false,
-      failure: {
-        code: "no_root",
-        message: "No LaTeX document found: no .tex file has \\documentclass",
-        candidates: []
-      }
-    };
-  const roots = chooseMain(files, texFiles, candidates);
-  if (roots.main.length > 1 && roots.reason === "no main document is marked, so all count")
-    return {
-      ok: false,
-      failure: {
-        code: "no_root",
-        message: `${roots.main.length} documents could be the main one; choose it in the project's settings`,
-        candidates: roots.main
-      }
-    };
-  return {
-    ok: true,
-    main: roots.main,
-    others: roots.others,
-    reason: roots.reason
-  };
-}
 async function prepare(ctx, inputs) {
   const t = performance.now();
   const state3 = newState(inputs, ctx.now);
@@ -74780,8 +75567,8 @@ async function prepare(ctx, inputs) {
   }
   const workspace = projectDir(ctx.paths, inputs.project);
   const read = (rel) => {
-    const abs = (0, import_node_path11.join)(workspace, rel);
-    return (0, import_node_fs14.existsSync)(abs) ? (0, import_node_fs14.readFileSync)(abs, "utf8") : null;
+    const abs = (0, import_node_path12.join)(workspace, rel);
+    return (0, import_node_fs15.existsSync)(abs) ? (0, import_node_fs15.readFileSync)(abs, "utf8") : null;
   };
   const settings = readSettings(read(SETTINGS_PATH), ctx.now.getUTCFullYear());
   if (!settings.ok) {
@@ -74798,9 +75585,9 @@ async function prepare(ctx, inputs) {
   for (const path12 of outputs) {
     const rel = normalize(path12);
     if (rel === null || rel === "." || rel.startsWith(".ofree/")) continue;
-    const abs = (0, import_node_path11.join)(workspace, ...rel.split("/"));
-    if ((0, import_node_fs14.existsSync)(abs)) {
-      (0, import_node_fs14.rmSync)(abs, { force: true });
+    const abs = (0, import_node_path12.join)(workspace, ...rel.split("/"));
+    if ((0, import_node_fs15.existsSync)(abs)) {
+      (0, import_node_fs15.rmSync)(abs, { force: true });
       removed.push(rel);
     }
   }
@@ -74826,20 +75613,12 @@ async function prepare(ctx, inputs) {
     return done();
   }
   const files = diskFiles(workspace);
-  const chosen = chooseDocuments(files, settings.settings);
+  const chosen = planDocuments(files, settings.settings);
   if (!chosen.ok) {
     fail(state3, chosen.failure);
     return done();
   }
-  const forced = settings.settings.compiler;
-  const plan = (root, main2) => ({
-    ...forced ? planDocument(files, root, { engine: forced }) : planDocument(files, root),
-    main: main2
-  });
-  const documents = [
-    ...chosen.main.map((r) => plan(r, true)),
-    ...chosen.others.map((r) => plan(r, false))
-  ];
+  const documents = chosen.documents;
   for (const d of documents)
     ctx.log(
       `${d.root}${d.main ? " (main)" : ""}: ${d.engine} (${d.engineReason}); ${Object.keys(d.requires).length} files required`
@@ -74850,7 +75629,14 @@ async function prepare(ctx, inputs) {
     ...pinned ? [`texlive:${pinned}`] : []
   ].sort();
   const full = settings.settings.shellEscape === "full";
-  state3.needs.latexmkrc = files.list().some((f) => /(^|\/)\.?latexmkrc$/.test(f));
+  for (const f of files.list().filter((f2) => /(^|\/)\.?latexmkrc$/.test(f2))) {
+    const beyond = latexmkrcBeyondSettings(files.read(f) ?? "");
+    if (beyond === null) continue;
+    ctx.log(
+      `${f} is not executed; it asks for more than ofree reads from it: ${beyond}`
+    );
+    state3.needs.latexmkrc = true;
+  }
   if (!full)
     state3.needs.shell_escape = [
       ...new Set(
@@ -74871,8 +75657,8 @@ async function prepare(ctx, inputs) {
 }
 
 // engine/src/stages/publish.ts
-var import_node_fs15 = require("node:fs");
-var import_node_path13 = require("node:path");
+var import_node_fs16 = require("node:fs");
+var import_node_path14 = require("node:path");
 
 // engine/src/report.ts
 var import_node_crypto6 = require("node:crypto");
@@ -75061,7 +75847,7 @@ function fit(report2) {
 }
 
 // engine/src/summary.ts
-var import_node_path12 = require("node:path");
+var import_node_path13 = require("node:path");
 var esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\|/g, "\\|");
 var code = (s) => {
   const one = s.replace(/\n/g, " ").replace(/\|/g, "\\|");
@@ -75085,8 +75871,8 @@ function describe(e) {
   return /^Undefined control sequence|Environment/.test(e.message) ? `${message}: ${code(e.culprit)}` : `${message}, near ${code(e.culprit)}`;
 }
 function repoPath(d, file, project) {
-  return import_node_path12.posix.normalize(
-    import_node_path12.posix.join(project || ".", import_node_path12.posix.dirname(d.root), file)
+  return import_node_path13.posix.normalize(
+    import_node_path13.posix.join(project || ".", import_node_path13.posix.dirname(d.root), file)
   );
 }
 function digestText(d, project) {
@@ -75312,8 +76098,8 @@ function checkState(paths, state3) {
       const rel = typeof value === "string" ? safePath(value, ext2) : null;
       if (rel === null)
         return `documents[${i}].${field} is not a ${ext2} path inside the project`;
-      const job = import_node_path13.posix.basename(d.root, ".tex");
-      if (field === "pdf" && import_node_path13.posix.basename(rel, ".pdf") !== job)
+      const job = import_node_path14.posix.basename(d.root, ".tex");
+      if (field === "pdf" && import_node_path14.posix.basename(rel, ".pdf") !== job)
         return `documents[${i}].pdf is not named after ${d.root}`;
       if (field === "synctex" && rel !== (d.pdf ?? "").replace(/\.pdf$/, ".synctex.gz"))
         return `documents[${i}].synctex is not next to its PDF`;
@@ -75327,7 +76113,7 @@ function safePath(path12, ext2) {
   if (path12.length === 0 || path12.length > 1024 || path12.startsWith("/"))
     return null;
   if (/[\u0000-\u001f\u007f\\]/.test(path12)) return null;
-  const norm2 = import_node_path13.posix.normalize(path12);
+  const norm2 = import_node_path14.posix.normalize(path12);
   if (norm2 !== path12 || !norm2.endsWith(ext2)) return null;
   const parts = norm2.split("/");
   if (parts.some(
@@ -75338,12 +76124,12 @@ function safePath(path12, ext2) {
   return norm2;
 }
 function regularFileInside(folder, rel) {
-  const abs = (0, import_node_path13.join)(folder, ...rel.split("/"));
+  const abs = (0, import_node_path14.join)(folder, ...rel.split("/"));
   try {
-    if (!(0, import_node_fs15.lstatSync)(abs).isFile()) return false;
-    const real = (0, import_node_fs15.realpathSync)(abs);
-    const root = (0, import_node_fs15.realpathSync)(folder);
-    return real.startsWith(root + import_node_path13.sep);
+    if (!(0, import_node_fs16.lstatSync)(abs).isFile()) return false;
+    const real = (0, import_node_fs16.realpathSync)(abs);
+    const root = (0, import_node_fs16.realpathSync)(folder);
+    return real.startsWith(root + import_node_path14.sep);
   } catch {
     return false;
   }
@@ -75407,13 +76193,13 @@ async function publishStage(ctx, state3) {
     let pdf = null;
     let synctex = null;
     if (d.pdf !== null) {
-      const abs = (0, import_node_path13.join)(workspace, ...d.pdf.split("/"));
-      const size = (0, import_node_fs15.statSync)(abs).size;
+      const abs = (0, import_node_path14.join)(workspace, ...d.pdf.split("/"));
+      const size = (0, import_node_fs16.statSync)(abs).size;
       if (size > MAX_OUTPUT_BYTES) {
         const message = oversized(d, d.pdf, size);
         if (d.main) tooLargeMain.push(message);
       } else {
-        const bytes2 = (0, import_node_fs15.readFileSync)(abs);
+        const bytes2 = (0, import_node_fs16.readFileSync)(abs);
         pdf = { path: d.pdf, blob_sha: blobSha(bytes2), bytes: bytes2.length };
         blobs.push({
           path: repoPath2(project, d.pdf),
@@ -75421,8 +76207,8 @@ async function publishStage(ctx, state3) {
           bytes: bytes2
         });
         if (d.synctex !== null) {
-          const sAbs = (0, import_node_path13.join)(workspace, ...d.synctex.split("/"));
-          const sSize = (0, import_node_fs15.statSync)(sAbs).size;
+          const sAbs = (0, import_node_path14.join)(workspace, ...d.synctex.split("/"));
+          const sSize = (0, import_node_fs16.statSync)(sAbs).size;
           if (sSize > MAX_OUTPUT_BYTES) {
             d.diagnosis = {
               ...d.diagnosis,
@@ -75432,7 +76218,7 @@ async function publishStage(ctx, state3) {
               ]
             };
           } else {
-            const s = (0, import_node_fs15.readFileSync)(sAbs);
+            const s = (0, import_node_fs16.readFileSync)(sAbs);
             const path12 = synctexPath(d.pdf);
             synctex = { path: path12, blob_sha: blobSha(s), bytes: s.length };
             blobs.push({
@@ -75446,9 +76232,9 @@ async function publishStage(ctx, state3) {
     }
     files.push({ pdf, synctex });
     const logRel = d.root.replace(/\.tex$/, ".log");
-    const logAbs = (0, import_node_path13.join)(workspace, ...logRel.split("/"));
-    if (regularFileInside(workspace, logRel) && (0, import_node_fs15.statSync)(logAbs).size <= MAX_LOG_FILE)
-      logs.push({ name: `logs/${logRel}`, data: (0, import_node_fs15.readFileSync)(logAbs) });
+    const logAbs = (0, import_node_path14.join)(workspace, ...logRel.split("/"));
+    if (regularFileInside(workspace, logRel) && (0, import_node_fs16.statSync)(logAbs).size <= MAX_LOG_FILE)
+      logs.push({ name: `logs/${logRel}`, data: (0, import_node_fs16.readFileSync)(logAbs) });
   }
   if (tooLargeMain.length > 0)
     state3.failure ??= {
@@ -75596,12 +76382,12 @@ async function uploadArtifact(ctx, state3, report2, blobs, logs) {
     ];
     for (const d of state3.documents) {
       if (d.pdf === null || entries.some((e) => e.name === d.pdf)) continue;
-      const abs = (0, import_node_path13.join)(
+      const abs = (0, import_node_path14.join)(
         projectDir(ctx.paths, state3.inputs.project),
         ...d.pdf.split("/")
       );
-      if ((0, import_node_fs15.existsSync)(abs))
-        entries.push({ name: d.pdf, data: (0, import_node_fs15.readFileSync)(abs) });
+      if ((0, import_node_fs16.existsSync)(abs))
+        entries.push({ name: d.pdf, data: (0, import_node_fs16.readFileSync)(abs) });
     }
     const id = await ctx.artifacts.upload(
       `ofree-${state3.inputs.build_id}`,
@@ -75618,7 +76404,7 @@ async function uploadArtifact(ctx, state3, report2, blobs, logs) {
 }
 
 // engine/src/version.ts
-var ENGINE_VERSION = true ? "0.1.0" : "0.0.0-dev";
+var ENGINE_VERSION = true ? "0.2.0" : "0.0.0-dev";
 
 // engine/src/run.ts
 async function runStage(stage, env2) {
@@ -75663,7 +76449,15 @@ async function runStage(stage, env2) {
     log.error("No state from the prepare stage: it did not run, or it crashed");
     return stage === "finish" ? 0 : 1;
   }
-  const ctx = { paths, backend: actionsCacheBackend, now, log: info2, warn };
+  const limit = fixtureTimeLimitMs(env2);
+  const ctx = {
+    paths,
+    backend: actionsCacheBackend,
+    now,
+    log: info2,
+    warn,
+    ...limit !== null ? { documentTimeLimitMs: limit } : {}
+  };
   switch (stage) {
     case "texlive":
       writeState(paths, await texliveStage(ctx, state3));
@@ -75709,8 +76503,8 @@ async function runStage(stage, env2) {
       );
       writeState(paths, result.state);
       if (result.report)
-        (0, import_node_fs16.writeFileSync)(
-          (0, import_node_path14.join)(paths.work, "build.json"),
+        (0, import_node_fs17.writeFileSync)(
+          (0, import_node_path15.join)(paths.work, "build.json"),
           reportText(result.report)
         );
       if (result.code !== 0) return 1;
@@ -75751,6 +76545,12 @@ function publishRef(env2) {
 }
 function runnerLabel() {
   return (0, import_node_os6.cpus)().length === 1 ? "ubuntu-slim" : "ubuntu-latest";
+}
+function fixtureTimeLimitMs(env2) {
+  const v = env2["OFREE_FIXTURE_TIME_LIMIT"];
+  if (v === void 0 || !/^\d{1,3}$/.test(v)) return null;
+  const s = Number(v);
+  return s >= 5 && s < 600 ? s * 1e3 : null;
 }
 
 // engine/src/main.ts
