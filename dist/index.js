@@ -23280,10 +23280,10 @@ var require_binary_writer = __commonJS({
        */
       sfixed64(value) {
         let chunk = new Uint8Array(8);
-        let view = new DataView(chunk.buffer);
+        let view2 = new DataView(chunk.buffer);
         let long = pb_long_1.PbLong.from(value);
-        view.setInt32(0, long.lo, true);
-        view.setInt32(4, long.hi, true);
+        view2.setInt32(0, long.lo, true);
+        view2.setInt32(4, long.hi, true);
         return this.raw(chunk);
       }
       /**
@@ -23291,10 +23291,10 @@ var require_binary_writer = __commonJS({
        */
       fixed64(value) {
         let chunk = new Uint8Array(8);
-        let view = new DataView(chunk.buffer);
+        let view2 = new DataView(chunk.buffer);
         let long = pb_long_1.PbULong.from(value);
-        view.setInt32(0, long.lo, true);
-        view.setInt32(4, long.hi, true);
+        view2.setInt32(0, long.lo, true);
+        view2.setInt32(4, long.hi, true);
         return this.raw(chunk);
       }
       /**
@@ -26753,6 +26753,437 @@ function outputPaths(r) {
   return [...paths].sort();
 }
 
+// packages/build-report/src/import-request.ts
+var IMPORT_PATH = ".ofree/import.json";
+var IMPORT_SCHEMA = 1;
+var IMPORT_FAILURE_CODES = [
+  "zip_path",
+  "zip_limit",
+  "zip_read",
+  "zip_missing",
+  "target_taken",
+  "request_invalid"
+];
+var isRecord = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+function parseImport(text) {
+  let raw;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return { ok: false, reason: "invalid" };
+  }
+  if (!isRecord(raw)) return { ok: false, reason: "invalid" };
+  const schema = raw["schema"];
+  if (typeof schema === "number" && schema > IMPORT_SCHEMA)
+    return { ok: false, reason: "newer" };
+  const zip2 = raw["zip"];
+  if (schema !== IMPORT_SCHEMA || typeof zip2 !== "string" || zip2 === "")
+    return { ok: false, reason: "invalid" };
+  const request = { schema: IMPORT_SCHEMA, zip: zip2 };
+  if (raw["status"] !== "failed")
+    return { ok: true, request, failure: null, raw };
+  const code2 = IMPORT_FAILURE_CODES.find((c) => c === raw["code"]);
+  const problems = Array.isArray(raw["problems"]) ? raw["problems"].flatMap(
+    (p) => isRecord(p) && typeof p["name"] === "string" && typeof p["reason"] === "string" ? [{ name: p["name"], reason: p["reason"] }] : []
+  ) : [];
+  return {
+    ok: true,
+    request,
+    raw,
+    failure: {
+      ...request,
+      status: "failed",
+      code: code2 ?? "zip_read",
+      message: typeof raw["message"] === "string" ? raw["message"] : "",
+      problems,
+      build_id: typeof raw["build_id"] === "string" ? raw["build_id"] : ""
+    }
+  };
+}
+var MAX_IMPORT_PROBLEMS = 200;
+function importFailureText(raw, failure) {
+  const problems = failure.problems.slice(0, MAX_IMPORT_PROBLEMS);
+  const more = failure.problems.length - problems.length;
+  return `${JSON.stringify(
+    {
+      ...raw,
+      schema: IMPORT_SCHEMA,
+      zip: failure.zip,
+      status: "failed",
+      code: failure.code,
+      message: more > 0 ? `${failure.message} ${more} more entries are not listed.` : failure.message,
+      problems,
+      build_id: failure.build_id
+    },
+    null,
+    2
+  )}
+`;
+}
+
+// packages/build-report/src/zip.ts
+var MiB = 1024 * 1024;
+var MAX_ZIP_PROBLEMS = 1e3;
+var ZIP_LIMITS = {
+  /** Bytes once unpacked, all files together. */
+  expanded: 500 * MiB,
+  /** Files in the zip. */
+  entries: 5e3,
+  /** Unpacked to packed, the whole zip, and any file past `ratioFrom` bytes. */
+  ratio: 100,
+  /** Small files may compress far past the ratio and harm nothing (a page of spaces). */
+  ratioFrom: 1 * MiB
+};
+var ZipReadError = class extends Error {
+  name = "ZipReadError";
+};
+var EOCD = 101010256;
+var ZIP64_LOCATOR = 117853008;
+var ZIP64_EOCD = 101075792;
+var CENTRAL = 33639248;
+var LOCAL = 67324752;
+var EOCD_SIZE = 22;
+var MAX_COMMENT = 65535;
+var MAX_DIRECTORY_ENTRIES = 1e5;
+var view = (b) => new DataView(b.buffer, b.byteOffset, b.byteLength);
+function u64(v, at) {
+  const n = v.getBigUint64(at, true);
+  if (n > BigInt(Number.MAX_SAFE_INTEGER))
+    throw new ZipReadError("a size or offset is too large");
+  return Number(n);
+}
+async function readExactly(read, offset, length, size) {
+  if (offset < 0 || length < 0 || offset + length > size)
+    throw new ZipReadError("a part of the zip is past its end");
+  const b = await read(offset, length);
+  if (b.byteLength !== length) throw new ZipReadError("the zip was cut short");
+  return b;
+}
+var CP437 = "\xC7\xFC\xE9\xE2\xE4\xE0\xE5\xE7\xEA\xEB\xE8\xEF\xEE\xEC\xC4\xC5\xC9\xE6\xC6\xF4\xF6\xF2\xFB\xF9\xFF\xD6\xDC\xA2\xA3\xA5\u20A7\u0192\xE1\xED\xF3\xFA\xF1\xD1\xAA\xBA\xBF\u2310\xAC\xBD\xBC\xA1\xAB\xBB\u2591\u2592\u2593\u2502\u2524\u2561\u2562\u2556\u2555\u2563\u2551\u2557\u255D\u255C\u255B\u2510\u2514\u2534\u252C\u251C\u2500\u253C\u255E\u255F\u255A\u2554\u2569\u2566\u2560\u2550\u256C\u2567\u2568\u2564\u2565\u2559\u2558\u2552\u2553\u256B\u256A\u2518\u250C\u2588\u2584\u258C\u2590\u2580\u03B1\xDF\u0393\u03C0\u03A3\u03C3\xB5\u03C4\u03A6\u0398\u03A9\u03B4\u221E\u03C6\u03B5\u2229\u2261\xB1\u2265\u2264\u2320\u2321\xF7\u2248\xB0\u2219\xB7\u221A\u207F\xB2\u25A0\xA0";
+var strict = new TextDecoder("utf-8", { fatal: true });
+function decodeName(bytes2, utf8Flag) {
+  if (utf8Flag || bytes2.every((b) => b < 128)) {
+    try {
+      return strict.decode(bytes2);
+    } catch {
+      throw new ZipReadError("a name is not valid UTF-8");
+    }
+  }
+  try {
+    return strict.decode(bytes2);
+  } catch {
+    return Array.from(
+      bytes2,
+      (b) => b < 128 ? String.fromCharCode(b) : CP437[b - 128] ?? "?"
+    ).join("");
+  }
+}
+async function directory(read, size) {
+  if (size < EOCD_SIZE) throw new ZipReadError("too small to be a zip");
+  const tailLength = Math.min(size, EOCD_SIZE + MAX_COMMENT);
+  const tailStart = size - tailLength;
+  const tail3 = await readExactly(read, tailStart, tailLength, size);
+  const v = view(tail3);
+  let at = -1;
+  for (let i = tail3.byteLength - EOCD_SIZE; i >= 0; i--)
+    if (v.getUint32(i, true) === EOCD && i + EOCD_SIZE + v.getUint16(i + 20, true) === tail3.byteLength) {
+      at = i;
+      break;
+    }
+  if (at === -1) throw new ZipReadError("no end of central directory");
+  if (v.getUint16(at + 4, true) !== 0 || v.getUint16(at + 6, true) !== 0)
+    throw new ZipReadError("a zip spanned over several files");
+  let count = v.getUint16(at + 10, true);
+  let length = v.getUint32(at + 12, true);
+  let offset = v.getUint32(at + 16, true);
+  if (count === 65535 || length === 4294967295 || offset === 4294967295) {
+    const locatorAt = tailStart + at - 20;
+    const locator = view(await readExactly(read, locatorAt, 20, size));
+    if (locator.getUint32(0, true) !== ZIP64_LOCATOR)
+      throw new ZipReadError("no ZIP64 locator");
+    const recordAt = u64(locator, 8);
+    const record2 = view(await readExactly(read, recordAt, 56, size));
+    if (record2.getUint32(0, true) !== ZIP64_EOCD)
+      throw new ZipReadError("no ZIP64 end of central directory");
+    count = u64(record2, 32);
+    length = u64(record2, 40);
+    offset = u64(record2, 48);
+  }
+  if (count > MAX_DIRECTORY_ENTRIES)
+    throw new ZipReadError("too many entries to read");
+  if (offset + length > size)
+    throw new ZipReadError("the central directory is past the end");
+  return { offset, length, count };
+}
+async function readZipDirectory(read, size) {
+  const where2 = await directory(read, size);
+  const bytes2 = await readExactly(read, where2.offset, where2.length, size);
+  const v = view(bytes2);
+  const entries = [];
+  let at = 0;
+  for (let n = 0; n < where2.count; n++) {
+    if (at + 46 > bytes2.byteLength || v.getUint32(at, true) !== CENTRAL)
+      throw new ZipReadError("a central directory entry is malformed");
+    const madeBy = v.getUint16(at + 4, true);
+    const flags = v.getUint16(at + 8, true);
+    const method = v.getUint16(at + 10, true);
+    const crc = v.getUint32(at + 16, true);
+    let compressed = v.getUint32(at + 20, true);
+    let inflated = v.getUint32(at + 24, true);
+    const nameLength = v.getUint16(at + 28, true);
+    const extraLength = v.getUint16(at + 30, true);
+    const commentLength = v.getUint16(at + 32, true);
+    const external = v.getUint32(at + 38, true);
+    let offset = v.getUint32(at + 42, true);
+    const nameAt = at + 46;
+    const extraAt = nameAt + nameLength;
+    const next = extraAt + extraLength + commentLength;
+    if (next > bytes2.byteLength)
+      throw new ZipReadError("a central directory entry is cut short");
+    const name = decodeName(
+      bytes2.subarray(nameAt, extraAt),
+      (flags & 2048) !== 0
+    );
+    for (let e = extraAt; e + 4 <= extraAt + extraLength; ) {
+      const id = v.getUint16(e, true);
+      const len = v.getUint16(e + 2, true);
+      if (id === 1) {
+        let p = e + 4;
+        const end = p + len;
+        const take = () => {
+          if (p + 8 > end) throw new ZipReadError("a ZIP64 field is short");
+          const x = u64(v, p);
+          p += 8;
+          return x;
+        };
+        if (inflated === 4294967295) inflated = take();
+        if (compressed === 4294967295) compressed = take();
+        if (offset === 4294967295) offset = take();
+      }
+      e += 4 + len;
+    }
+    entries.push({
+      name,
+      size: inflated,
+      compressed,
+      method,
+      encrypted: (flags & 1) !== 0,
+      // Made on Unix (host 3) with a symbolic link's file type in the high bits.
+      link: madeBy >> 8 === 3 && (external >>> 16 & 61440) === 40960,
+      offset,
+      crc
+    });
+    at = next;
+  }
+  return entries;
+}
+async function zipEntryData(read, size, entry) {
+  const header = view(await readExactly(read, entry.offset, 30, size));
+  if (header.getUint32(0, true) !== LOCAL)
+    throw new ZipReadError(`no local header for ${entry.name}`);
+  const start = entry.offset + 30 + header.getUint16(26, true) + header.getUint16(28, true);
+  return readExactly(read, start, entry.compressed, size);
+}
+var bytesReader = (bytes2) => async (offset, length) => bytes2.subarray(offset, offset + length);
+var SKIP = /(^|\/)(__MACOSX(\/|$)|\.DS_Store$)/;
+var DRIVE = /^[A-Za-z]:/;
+var CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+var BIDI = /[\u202a-\u202e\u2066-\u2069\u200e\u200f]/;
+var BUILD_REFUSED = /[$`"\\]/;
+var utf8 = new TextEncoder();
+var zipNameKey = (path12) => path12.normalize("NFC").toLowerCase();
+function partProblem(part) {
+  if (part === "..") return "It climbs out of the project (..).";
+  if (part === "" || part === ".") return "It has an empty part.";
+  if (part !== part.trim()) return "A part starts or ends with a space.";
+  if (part.endsWith(".")) return "A part ends with a dot.";
+  if (CONTROL.test(part)) return "It contains control characters.";
+  if (BIDI.test(part))
+    return "It contains left-to-right or right-to-left marks, embeddings or overrides.";
+  const lower = part.toLowerCase();
+  if (lower === ".ofree") return "The name .ofree is kept for ofree itself.";
+  if (lower === ".git") return "The name .git is kept for Git itself.";
+  if (utf8.encode(part).byteLength > 255)
+    return "A part is longer than 255 bytes.";
+  if (BUILD_REFUSED.test(part))
+    return "It contains $, a backtick or a double quote, which LaTeX builds refuse.";
+  return null;
+}
+function zipNameProblem(name) {
+  if (name === "") return "It has no name.";
+  if (name.includes("\\"))
+    return "It uses backslashes, which can climb out of the project on some systems.";
+  if (name.startsWith("/") || DRIVE.test(name))
+    return "It is an absolute path.";
+  for (const part of name.replace(/\/$/, "").split("/")) {
+    const problem = partProblem(part);
+    if (problem !== null) return problem;
+  }
+  return null;
+}
+function entryProblem(e) {
+  if (e.link) return "It is a symbolic link, which is never unpacked.";
+  if (e.encrypted) return "It is encrypted.";
+  if (e.method !== 0 && e.method !== 8)
+    return "It is compressed with a method ofree does not read.";
+  return null;
+}
+var ratioOf = (size, compressed) => size / Math.max(compressed, 1);
+function checkZip(entries, zipBytes) {
+  const kept = entries.filter((e) => !SKIP.test(e.name));
+  const files = kept.filter((e) => !e.name.endsWith("/"));
+  const limits = [];
+  if (files.length > ZIP_LIMITS.entries)
+    limits.push({
+      name: "",
+      reason: `It holds ${files.length.toLocaleString("en")} files, more than ${ZIP_LIMITS.entries.toLocaleString("en")}.`
+    });
+  const expanded = files.reduce((n, e) => n + e.size, 0);
+  if (expanded > ZIP_LIMITS.expanded)
+    limits.push({
+      name: "",
+      reason: `It unpacks to ${Math.round(expanded / MiB).toLocaleString("en")} MB, more than 500 MB.`
+    });
+  if (expanded > ZIP_LIMITS.ratioFrom && ratioOf(expanded, zipBytes) > ZIP_LIMITS.ratio)
+    limits.push({
+      name: "",
+      reason: `It unpacks to more than ${ZIP_LIMITS.ratio} times its own size.`
+    });
+  for (const e of files)
+    if (e.size > ZIP_LIMITS.ratioFrom && ratioOf(e.size, e.compressed) > ZIP_LIMITS.ratio)
+      limits.push({
+        name: e.name,
+        reason: `It unpacks to more than ${ZIP_LIMITS.ratio} times its packed size.`
+      });
+  if (limits.length > 0)
+    return { kind: "refused", code: "zip_limit", problems: limits };
+  const problems = [];
+  const named = /* @__PURE__ */ new Set();
+  let more = 0;
+  const say = (name, reason) => {
+    if (named.has(name)) return;
+    named.add(name);
+    if (problems.length < MAX_ZIP_PROBLEMS) problems.push({ name, reason });
+    else more += 1;
+  };
+  const fileAt = /* @__PURE__ */ new Map();
+  const folderAt = /* @__PURE__ */ new Map();
+  for (const e of kept) {
+    const problem = zipNameProblem(e.name) ?? entryProblem(e);
+    if (problem !== null) {
+      say(e.name, problem);
+      continue;
+    }
+    const parts = e.name.replace(/\/$/, "").split("/");
+    const isFolder = e.name.endsWith("/");
+    const folders = isFolder ? parts.length : parts.length - 1;
+    for (let i = 1; i <= folders; i++) {
+      const folder = parts.slice(0, i).join("/");
+      const first2 = folderAt.get(zipNameKey(folder));
+      if (first2 === void 0) folderAt.set(zipNameKey(folder), folder);
+      else if (first2 !== folder)
+        say(
+          e.name,
+          `The folders ${first2} and ${folder} differ only in case or accents.`
+        );
+    }
+    if (isFolder) continue;
+    const key = zipNameKey(e.name);
+    const first = fileAt.get(key);
+    if (first === void 0) fileAt.set(key, e.name);
+    else
+      say(
+        e.name,
+        `It would overwrite ${first}: the names differ only in case or accents.`
+      );
+  }
+  for (const [key, name] of fileAt) {
+    const folder = folderAt.get(key);
+    if (folder !== void 0)
+      say(name, `A folder has the same name (${folder}/).`);
+  }
+  if (more > 0)
+    problems.push({
+      name: "",
+      reason: `${more.toLocaleString("en")} more entries have problems.`
+    });
+  if (problems.length > 0)
+    return { kind: "refused", code: "zip_path", problems };
+  return {
+    kind: "ok",
+    files,
+    expanded,
+    skipped: entries.length - kept.length
+  };
+}
+var table = null;
+function crc32(bytes2) {
+  if (table === null) {
+    table = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c2 = n;
+      for (let k = 0; k < 8; k++) c2 = c2 & 1 ? 3988292384 ^ c2 >>> 1 : c2 >>> 1;
+      table[n] = c2 >>> 0;
+    }
+  }
+  let c = 4294967295;
+  for (const b of bytes2) c = (table[(c ^ b) & 255] ?? 0) ^ c >>> 8;
+  return (c ^ 4294967295) >>> 0;
+}
+
+// packages/build-report/src/zip-targets.ts
+var TAKEN_DIFFERENT = "A different file of that name is already there.";
+var folderOf = (path12) => path12.includes("/") ? path12.slice(0, path12.lastIndexOf("/")) : "";
+var joinPath = (folder, name) => folder === "" ? name : `${folder}/${name}`;
+function zipTargets(files, present, folder) {
+  const at = new Map(present.map((e) => [e.path, e]));
+  const keys = new Map(present.map((e) => [zipNameKey(e.path), e.path]));
+  const folders = /* @__PURE__ */ new Map();
+  for (const e of present)
+    for (let d = folderOf(e.path); d !== ""; d = folderOf(d))
+      folders.set(zipNameKey(d), d);
+  const taken = [];
+  const targets = files.map((entry) => {
+    const path12 = joinPath(folder, entry.name);
+    const key = zipNameKey(path12);
+    const same = at.get(path12);
+    if (same === void 0) {
+      const other = keys.get(key);
+      if (other !== void 0)
+        taken.push({
+          name: entry.name,
+          reason: `It would replace ${other}: the names differ only in case or accents.`
+        });
+      else if (folders.has(key))
+        taken.push({
+          name: entry.name,
+          reason: "A folder of that name is already there."
+        });
+      else
+        for (let d = folderOf(path12); d !== ""; d = folderOf(d)) {
+          const file = keys.get(zipNameKey(d));
+          const spelled = folders.get(zipNameKey(d));
+          if (file !== void 0) {
+            taken.push({
+              name: entry.name,
+              reason: `${file} is a file, not a folder.`
+            });
+            break;
+          }
+          if (spelled !== void 0 && spelled !== d) {
+            taken.push({
+              name: entry.name,
+              reason: `The folder ${spelled} is already there: the names differ only in case or accents.`
+            });
+            break;
+          }
+        }
+    }
+    return { entry, path: path12, same };
+  });
+  return { targets, taken };
+}
+
 // engine/src/inputs.ts
 var STAGES = [
   "prepare",
@@ -26761,17 +27192,17 @@ var STAGES = [
   "publish",
   "finish"
 ];
-var SUPPORTED_MODES = ["build", "clean"];
+var SUPPORTED_MODES = ["build", "clean", "import"];
 var BUILD_ID = /^[a-z0-9]{8,32}$/;
 var SHA = /^[0-9a-f]{40}$/;
-var CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+var CONTROL2 = /[\u0000-\u001f\u007f-\u009f]/;
 var SPECIAL = /[\\*?[\]]/;
 var MAX_PROJECT_BYTES = 512;
 function checkProject(value) {
   if (value === "") return { ok: true, value };
   if (new TextEncoder().encode(value).length > MAX_PROJECT_BYTES)
     return { ok: false, message: "project is longer than 512 bytes" };
-  if (CONTROL.test(value))
+  if (CONTROL2.test(value))
     return { ok: false, message: "project contains a control character" };
   if (SPECIAL.test(value))
     return { ok: false, message: "project contains \\, *, ? or a bracket" };
@@ -26873,9 +27304,9 @@ function summary(markdown) {
 }
 
 // engine/src/run.ts
-var import_node_fs17 = require("node:fs");
+var import_node_fs18 = require("node:fs");
 var import_node_os6 = require("node:os");
-var import_node_path15 = require("node:path");
+var import_node_path16 = require("node:path");
 
 // engine/src/artifact.ts
 var import_node_crypto = require("node:crypto");
@@ -28241,11 +28672,11 @@ function tryGetExecutablePath(filePath, extensions) {
       if (stats && stats.isFile()) {
         if (IS_WINDOWS) {
           try {
-            const directory = path.dirname(filePath);
+            const directory2 = path.dirname(filePath);
             const upperName = path.basename(filePath).toUpperCase();
-            for (const actualName of yield readdir(directory)) {
+            for (const actualName of yield readdir(directory2)) {
               if (upperName === actualName.toUpperCase()) {
-                filePath = path.join(directory, actualName);
+                filePath = path.join(directory2, actualName);
                 break;
               }
             }
@@ -28383,8 +28814,8 @@ function findInPath(tool) {
       }
     }
     const matches = [];
-    for (const directory of directories) {
-      const filePath = yield tryGetExecutablePath(path2.join(directory, tool), extensions);
+    for (const directory2 of directories) {
+      const filePath = yield tryGetExecutablePath(path2.join(directory2, tool), extensions);
       if (filePath) {
         matches.push(filePath);
       }
@@ -45041,9 +45472,9 @@ var NativeCRC64 = (() => {
         }
         ensureCache.pos = 0;
       },
-      alloc: function(array, view) {
+      alloc: function(array, view2) {
         assert5(ensureCache.buffer);
-        var bytes2 = view.BYTES_PER_ELEMENT;
+        var bytes2 = view2.BYTES_PER_ELEMENT;
         var len = array.length * bytes2;
         len = len + 7 & -8;
         var ret;
@@ -45058,9 +45489,9 @@ var NativeCRC64 = (() => {
         }
         return ret;
       },
-      copy: function(array, view, offset) {
+      copy: function(array, view2, offset) {
         offset >>>= 0;
-        var bytes2 = view.BYTES_PER_ELEMENT;
+        var bytes2 = view2.BYTES_PER_ELEMENT;
         switch (bytes2) {
           case 2:
             offset >>>= 1;
@@ -45073,7 +45504,7 @@ var NativeCRC64 = (() => {
             break;
         }
         for (var i = 0; i < array.length; i++) {
-          view[offset + i] = array[i];
+          view2[offset + i] = array[i];
         }
       }
     };
@@ -62961,13 +63392,13 @@ var AvroParser = class _AvroParser {
   }
   static async readFloat(stream2, options = {}) {
     const u8arr = await _AvroParser.readFixedBytes(stream2, 4, options);
-    const view = new DataView(u8arr.buffer, u8arr.byteOffset, u8arr.byteLength);
-    return view.getFloat32(0, true);
+    const view2 = new DataView(u8arr.buffer, u8arr.byteOffset, u8arr.byteLength);
+    return view2.getFloat32(0, true);
   }
   static async readDouble(stream2, options = {}) {
     const u8arr = await _AvroParser.readFixedBytes(stream2, 8, options);
-    const view = new DataView(u8arr.buffer, u8arr.byteOffset, u8arr.byteLength);
-    return view.getFloat64(0, true);
+    const view2 = new DataView(u8arr.buffer, u8arr.byteOffset, u8arr.byteLength);
+    return view2.getFloat64(0, true);
   }
   static async readBytes(stream2, options = {}) {
     const size = await _AvroParser.readLong(stream2, options);
@@ -70241,10 +70672,852 @@ function gitHub(o) {
   };
 }
 
+// engine/src/import.ts
+var import_node_fs6 = require("node:fs");
+var import_node_path3 = require("node:path");
+var import_node_zlib3 = require("node:zlib");
+
+// engine/src/git.ts
+var import_node_fs4 = require("node:fs");
+
+// engine/src/util/exec.ts
+var import_node_child_process = require("node:child_process");
+var OUTPUT_CAP = 16 * 1024 * 1024;
+function run(cmd, args, opts = {}) {
+  return new Promise((resolve4) => {
+    const child2 = (0, import_node_child_process.spawn)(cmd, args, {
+      cwd: opts.cwd,
+      env: opts.env ?? process.env,
+      stdio: [opts.input === void 0 ? "ignore" : "pipe", "pipe", "pipe"],
+      shell: false,
+      detached: true
+    });
+    const killTree = (signal) => {
+      try {
+        if (child2.pid !== void 0) process.kill(-child2.pid, signal);
+      } catch {
+        child2.kill(signal);
+      }
+    };
+    const chunks = [];
+    let size = 0;
+    const keep = (b) => {
+      chunks.push(b);
+      size += b.length;
+      while (size > OUTPUT_CAP && chunks.length > 1)
+        size -= chunks.shift()?.length ?? 0;
+    };
+    child2.stdout?.on("data", keep);
+    child2.stderr?.on("data", keep);
+    if (opts.input !== void 0) child2.stdin?.end(opts.input);
+    let timedOut = false;
+    const timer = opts.timeoutMs ? setTimeout(() => {
+      timedOut = true;
+      killTree("SIGKILL");
+    }, opts.timeoutMs) : void 0;
+    child2.on("error", (err) => {
+      clearTimeout(timer);
+      resolve4({ code: 127, output: String(err), timedOut });
+    });
+    child2.on("close", (code2) => {
+      clearTimeout(timer);
+      resolve4({
+        code: code2 ?? 1,
+        output: Buffer.concat(chunks).toString("utf8"),
+        timedOut
+      });
+    });
+  });
+}
+async function pool(items, limit, task) {
+  const results = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      results[i] = await task(items[i], i);
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, worker)
+  );
+  return results;
+}
+var Mutex2 = class {
+  tail = Promise.resolve();
+  lock(fn) {
+    const result = this.tail.then(fn, fn);
+    this.tail = result.catch(() => void 0);
+    return result;
+  }
+};
+var seconds = (since) => Math.round((performance.now() - since) / 100) / 10;
+var tail = (s, n = 40) => s.trimEnd().split("\n").slice(-n).join("\n");
+
+// engine/src/git.ts
+function gitEnv(remote, token) {
+  const env2 = {
+    PATH: process.env["PATH"] ?? "/usr/bin:/bin",
+    HOME: process.env["HOME"] ?? "/tmp",
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_LFS_SKIP_SMUDGE: "1",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: "/dev/null"
+  };
+  if (token && remote.startsWith("https://")) {
+    const basic = Buffer.from(`x-access-token:${token}`).toString("base64");
+    const origin = new URL(remote).origin;
+    env2["GIT_CONFIG_COUNT"] = "1";
+    env2["GIT_CONFIG_KEY_0"] = `http.${origin}/.extraheader`;
+    env2["GIT_CONFIG_VALUE_0"] = `AUTHORIZATION: basic ${basic}`;
+  }
+  return env2;
+}
+var MISSING = /not our ref|couldn't find remote ref|no such remote ref|unadvertised object|bad object|did not receive expected object|invalid index-pack output/i;
+async function fetchSource(spec) {
+  const env2 = gitEnv(spec.remote, spec.token);
+  const git = (args, timeoutMs = 12e4) => run("git", ["-C", spec.dir, ...args], { env: env2, timeoutMs });
+  (0, import_node_fs4.rmSync)(spec.dir, { recursive: true, force: true });
+  (0, import_node_fs4.mkdirSync)(spec.dir, { recursive: true });
+  const steps = [
+    ["init", "-q"],
+    ["remote", "add", "origin", spec.remote],
+    ["config", "remote.origin.promisor", "true"],
+    ["config", "remote.origin.partialclonefilter", "blob:none"],
+    ["config", "core.symlinks", "false"]
+  ];
+  for (const step of steps) {
+    const r = await git(step);
+    if (r.code !== 0)
+      throw new Error(`git ${step[0]} failed: ${r.output.trim()}`);
+  }
+  const fetched = await git([
+    "fetch",
+    "-q",
+    "--no-tags",
+    "--depth=1",
+    "--filter=blob:none",
+    "origin",
+    spec.sha
+  ]);
+  if (fetched.code !== 0) {
+    const message = fetched.output.trim().split("\n").slice(-3).join(" ");
+    return MISSING.test(fetched.output) ? {
+      ok: false,
+      code: "source_missing",
+      message: `Commit ${spec.sha} cannot be fetched: ${message}`
+    } : {
+      ok: false,
+      code: "network",
+      message: `Fetching commit ${spec.sha} failed: ${message}`
+    };
+  }
+  if (spec.project !== "") {
+    const type = await git(["cat-file", "-t", `${spec.sha}:${spec.project}`]);
+    if (type.code !== 0 || type.output.trim() !== "tree")
+      return {
+        ok: false,
+        code: "invalid_input",
+        message: `${spec.project} is not a folder in commit ${spec.sha}`
+      };
+    const sparse = await git([
+      "sparse-checkout",
+      "set",
+      "--cone",
+      "--",
+      spec.project
+    ]);
+    if (sparse.code !== 0)
+      throw new Error(`git sparse-checkout failed: ${sparse.output.trim()}`);
+  }
+  const checkout = await git(["checkout", "-q", "--detach", spec.sha], 3e5);
+  if (checkout.code !== 0) {
+    const message = checkout.output.trim().split("\n").slice(-3).join(" ");
+    return {
+      ok: false,
+      code: "network",
+      message: `Checking out ${spec.project || "the repository"} failed: ${message}`
+    };
+  }
+  const time = await git(["show", "-s", "--format=%ct", spec.sha]);
+  const commitTime = Number(time.output.trim());
+  if (time.code !== 0 || !Number.isSafeInteger(commitTime))
+    throw new Error(`git show failed: ${time.output.trim()}`);
+  return { ok: true, commitTime };
+}
+async function projectBlobs(dir, sha, project) {
+  const args = ["-C", dir, "ls-tree", "-r", "-z", "--full-tree", sha];
+  if (project !== "") args.push("--", project);
+  const r = await run("git", args, {
+    env: gitEnv("file:///", null),
+    timeoutMs: 6e4
+  });
+  if (r.code !== 0) throw new Error(`git ls-tree failed: ${r.output.trim()}`);
+  const prefix2 = project === "" ? "" : `${project}/`;
+  const out = [];
+  for (const entry of r.output.split("\0")) {
+    const m = /^\d+ blob ([0-9a-f]{40})\t(.+)$/s.exec(entry);
+    if (!m?.[1] || !m[2] || !m[2].startsWith(prefix2)) continue;
+    out.push({ path: m[2].slice(prefix2.length), sha: m[1] });
+  }
+  return out;
+}
+
+// engine/src/report.ts
+var import_node_crypto5 = require("node:crypto");
+function blobSha(bytes2) {
+  return (0, import_node_crypto5.createHash)("sha1").update(`blob ${bytes2.byteLength}\0`).update(bytes2).digest("hex");
+}
+var iso = (d) => d.toISOString().replace(/\.\d{3}Z$/, "Z");
+function topStatus(failed, documents) {
+  const mains = documents.filter((d) => d.main);
+  if (failed || mains.length === 0) return "failed";
+  return worstStatus(mains.map((d) => d.status));
+}
+function documentReport(d, f, previous) {
+  const before = previous?.documents.find((p) => p.root === d.root)?.pdf;
+  return {
+    root: d.root,
+    main: d.main,
+    // A PDF that is not committed (over the size limit) is no PDF for the reader.
+    status: f.pdf === null && d.status !== "failed" ? "failed" : d.status,
+    engine: d.engine,
+    engine_reason: d.engine_reason,
+    bibliography: d.bibliography,
+    attempts: d.attempts,
+    seconds: d.seconds,
+    pages: d.pages,
+    shell_escape: d.shell_escape,
+    installed: d.installed,
+    pdf: f.pdf && {
+      ...f.pdf,
+      changed: before?.path !== f.pdf.path || before.blob_sha !== f.pdf.blob_sha
+    },
+    synctex: f.synctex,
+    diagnosis: d.diagnosis,
+    log_tail: d.log_tail
+  };
+}
+function lastSuccess(r, previous) {
+  const mains = r.documents.filter((d) => d.main);
+  if (r.failure === null && mains.length > 0 && mains.every((d) => d.pdf !== null))
+    return {
+      build_id: r.build_id,
+      source_sha: r.source_sha,
+      finished_at: r.finished_at,
+      documents: r.documents.flatMap(
+        (d) => d.pdf ? [
+          {
+            root: d.root,
+            pdf: {
+              path: d.pdf.path,
+              blob_sha: d.pdf.blob_sha,
+              bytes: d.pdf.bytes
+            },
+            synctex: d.synctex
+          }
+        ] : []
+      )
+    };
+  return previous?.last_success ?? null;
+}
+function buildReport(input) {
+  const { state: state3, files, previous, run: run2 } = input;
+  if (files.length !== state3.documents.length)
+    throw new Error("one DocumentFiles per document");
+  const documents = state3.documents.map(
+    (d, i) => documentReport(d, files[i] ?? { pdf: null, synctex: null }, previous)
+  );
+  const cache = state3.texlive.cache;
+  const base = {
+    schema: SCHEMA_VERSION,
+    build_id: state3.inputs.build_id,
+    mode: state3.inputs.mode,
+    status: "failed",
+    project: state3.inputs.project,
+    source_sha: state3.inputs.source_sha,
+    inputs_hash: state3.plan?.inputs_hash ?? "",
+    started_at: state3.started_at,
+    finished_at: iso(input.finishedAt),
+    engine: {
+      version: run2.engineVersion,
+      workflow: run2.workflow,
+      runner: run2.runner,
+      run_id: run2.run_id,
+      run_attempt: run2.run_attempt
+    },
+    // 0: the build stopped before TeX Live was opened.
+    texlive: {
+      year: state3.texlive.year ?? 0,
+      requested: state3.texlive.requested,
+      updated: state3.texlive.updated
+    },
+    // `saved` is decided by finish, which runs after the commit: a report never claims it.
+    cache: {
+      result: cache?.result ?? "cold",
+      key: cache?.key ?? null,
+      restore_seconds: cache?.restore_seconds ?? null,
+      saved: false
+    },
+    timings: { ...state3.timings },
+    documents,
+    needs: {
+      shell_escape: state3.needs.shell_escape,
+      latexmkrc: state3.needs.latexmkrc,
+      runner: state3.needs.runner
+    },
+    failure: state3.failure
+  };
+  base.status = topStatus(state3.failure !== null, documents);
+  const report2 = {
+    ...base,
+    last_success: lastSuccess(base, previous)
+  };
+  const fitted = fit(report2);
+  const checked = validateBuildReport(JSON.parse(reportText(fitted)));
+  if (!checked.ok)
+    throw new Error(`The report does not validate: ${checked.message}`);
+  return fitted;
+}
+var reportText = (r) => `${JSON.stringify(r, null, 2)}
+`;
+var bytes = (r) => Buffer.byteLength(reportText(r));
+var CUTS = [
+  (d) => ({ ...d, log_tail: tail2(d.log_tail, 50) }),
+  (d) => ({ ...d, diagnosis: lists(d.diagnosis, 50) }),
+  (d) => ({ ...d, log_tail: tail2(d.log_tail, 0) }),
+  (d) => ({ ...d, diagnosis: lists(d.diagnosis, 10) }),
+  (d) => ({
+    ...d,
+    diagnosis: lists(d.diagnosis, 1),
+    installed: d.installed.slice(0, 50)
+  })
+];
+function tail2(text, lines) {
+  if (lines === 0) return "";
+  const all = text.split("\n");
+  return all.slice(-lines).map((l) => l.length > 200 ? `${l.slice(0, 200)}\u2026` : l).join("\n");
+}
+function lists(d, n) {
+  const clip = (s) => s !== void 0 && s.length > 500 ? `${s.slice(0, 500)}\u2026` : s;
+  return {
+    ...d,
+    errors: d.errors.slice(0, n).map((e) => ({
+      ...e,
+      message: clip(e.message) ?? "",
+      ...e.culprit !== void 0 ? { culprit: clip(e.culprit) } : {},
+      ...e.hint !== void 0 ? { hint: clip(e.hint) } : {},
+      lines: e.lines.slice(0, 20)
+    })),
+    references: d.references.slice(0, n).map((x) => ({
+      ...x,
+      lines: x.lines.slice(0, 20),
+      ...x.places ? { places: x.places.slice(0, 5) } : {}
+    })),
+    citations: d.citations.slice(0, n).map((x) => ({
+      ...x,
+      lines: x.lines.slice(0, 20),
+      ...x.places ? { places: x.places.slice(0, 5) } : {}
+    })),
+    glyphs: d.glyphs.slice(0, n),
+    warnings: d.warnings.slice(0, n).map((w) => clip(w) ?? "")
+  };
+}
+function fit(report2) {
+  let r = report2;
+  for (const cut of CUTS) {
+    if (bytes(r) <= REPORT_MAX_BYTES) return r;
+    r = { ...r, documents: r.documents.map(cut), truncated: true };
+  }
+  if (r.failure?.candidates && r.failure.candidates.length > 50)
+    r = {
+      ...r,
+      failure: { ...r.failure, candidates: r.failure.candidates.slice(0, 50) },
+      truncated: true
+    };
+  const ordered = [
+    ...r.documents.filter((d) => d.main),
+    ...r.documents.filter((d) => !d.main)
+  ];
+  let keep = ordered.length;
+  while (bytes(r) > REPORT_MAX_BYTES && keep > 1) {
+    keep = Math.ceil(keep / 2);
+    r = { ...r, documents: ordered.slice(0, keep), truncated: true };
+  }
+  if (bytes(r) > REPORT_MAX_BYTES)
+    throw new Error("The report cannot be made to fit in 256 KiB");
+  return r;
+}
+
+// engine/src/state.ts
+var import_node_fs5 = require("node:fs");
+var import_node_os4 = require("node:os");
+var import_node_path2 = require("node:path");
+var STATE_VERSION = 1;
+function enginePaths(env2) {
+  const work = (0, import_node_path2.join)(env2["RUNNER_TEMP"] || (0, import_node_os4.tmpdir)(), "ofree");
+  return {
+    work,
+    repo: (0, import_node_path2.join)(work, "repo"),
+    texdir: env2["OFREE_TEXDIR"] || (0, import_node_path2.join)((0, import_node_os4.homedir)(), ".ofree", "texlive"),
+    state: (0, import_node_path2.join)(work, "state.json")
+  };
+}
+var projectDir = (paths, project) => project === "" ? paths.repo : (0, import_node_path2.join)(paths.repo, ...project.split("/"));
+function newState(inputs, startedAt) {
+  return {
+    v: STATE_VERSION,
+    inputs,
+    started_at: startedAt.toISOString().replace(/\.\d{3}Z$/, "Z"),
+    settings: {
+      main: null,
+      compiler: null,
+      bibliography: null,
+      texlive: null,
+      stopOnFirstError: false,
+      shellEscape: "off"
+    },
+    up_to_date: false,
+    plan: null,
+    texlive: {
+      year: null,
+      requested: "latest",
+      updated: false,
+      cache: null,
+      installed: [],
+      fonts: []
+    },
+    documents: [],
+    needs: { shell_escape: [], latexmkrc: false, runner: null },
+    failure: null,
+    import: null,
+    timings: {}
+  };
+}
+function writeState(paths, state3) {
+  (0, import_node_fs5.mkdirSync)(paths.work, { recursive: true });
+  const tmp = `${paths.state}.tmp`;
+  (0, import_node_fs5.writeFileSync)(tmp, JSON.stringify(state3));
+  (0, import_node_fs5.renameSync)(tmp, paths.state);
+}
+function readState(paths) {
+  if (!(0, import_node_fs5.existsSync)(paths.state)) return null;
+  const value = JSON.parse((0, import_node_fs5.readFileSync)(paths.state, "utf8"));
+  if (value === null || typeof value !== "object" || value.v !== STATE_VERSION)
+    throw new Error("state.json has an unknown shape");
+  return value;
+}
+function fail(state3, failure) {
+  state3.failure ??= failure;
+}
+var shouldBuild = (state3) => state3.failure === null && !state3.up_to_date && state3.plan !== null;
+
+// engine/src/import.ts
+var MAX_ZIP_BYTES = 100 * 1024 * 1024;
+var IMPORT_ATTEMPTS = 5;
+var BOT = {
+  GIT_AUTHOR_NAME: "github-actions[bot]",
+  GIT_AUTHOR_EMAIL: "41898282+github-actions[bot]@users.noreply.github.com",
+  GIT_COMMITTER_NAME: "github-actions[bot]",
+  GIT_COMMITTER_EMAIL: "41898282+github-actions[bot]@users.noreply.github.com"
+};
+var MESSAGES = {
+  zip_path: "Some names in this zip are unsafe or would overwrite each other, so it was not unpacked.",
+  zip_limit: "This zip unpacks past ofree's limits, so it was not unpacked.",
+  zip_read: "This zip could not be read: it may be damaged.",
+  zip_missing: "The zip to unpack is not in the project.",
+  target_taken: "Some files in this zip would replace different files already in the project, so it was not unpacked.",
+  request_invalid: "The request to unpack is not one this engine can read."
+};
+var ImportRefused = class extends Error {
+  constructor(code2, problems = [], message) {
+    super(message ?? MESSAGES[code2]);
+    this.code = code2;
+    this.problems = problems;
+  }
+  code;
+  problems;
+};
+var repoPath = (project, path12) => project === "" ? path12 : `${project}/${path12}`;
+var folderOf2 = (path12) => path12.includes("/") ? path12.slice(0, path12.lastIndexOf("/")) : "";
+var stagingDir = (paths) => (0, import_node_path3.join)(paths.work, "import");
+async function projectEntries(dir, sha, project) {
+  const args = ["-C", dir, "ls-tree", "-r", "-z", "--full-tree", sha];
+  if (project !== "") args.push("--", project);
+  const r = await run("git", args, {
+    env: gitEnv("file:///", null),
+    timeoutMs: 6e4
+  });
+  if (r.code !== 0) throw new Error(`git ls-tree failed: ${r.output.trim()}`);
+  const prefix2 = project === "" ? "" : `${project}/`;
+  const out = [];
+  for (const entry of r.output.split("\0")) {
+    const m = /^(\d+) (?:blob|commit) ([0-9a-f]{40})\t(.+)$/s.exec(entry);
+    if (!m?.[1] || !m[2] || !m[3]?.startsWith(prefix2)) continue;
+    out.push({ path: m[3].slice(prefix2.length), mode: m[1], sha: m[2] });
+  }
+  return out;
+}
+function inflate(entry, packed) {
+  let data;
+  if (entry.method === 0) data = packed;
+  else
+    try {
+      data = (0, import_node_zlib3.inflateRawSync)(packed, {
+        maxOutputLength: Math.max(entry.size, 1)
+      });
+    } catch (err) {
+      if (err instanceof RangeError)
+        throw new ImportRefused("zip_limit", [
+          { name: entry.name, reason: "It unpacks to more than the zip says." }
+        ]);
+      throw new ImportRefused("zip_read", [
+        { name: entry.name, reason: "Its data is damaged." }
+      ]);
+    }
+  if (data.byteLength !== entry.size)
+    throw new ImportRefused("zip_read", [
+      { name: entry.name, reason: "Its size is not the one the zip says." }
+    ]);
+  if (crc32(data) !== entry.crc)
+    throw new ImportRefused("zip_read", [
+      {
+        name: entry.name,
+        reason: "Its checksum is wrong: the zip is damaged."
+      }
+    ]);
+  return data;
+}
+async function prepareImport(ctx, state3) {
+  const { project, source_sha } = state3.inputs;
+  const workspace = projectDir(ctx.paths, project);
+  const imp = {
+    zip: "",
+    zipSha: null,
+    requestSha: null,
+    raw: {},
+    files: [],
+    failure: null,
+    rewrite: false
+  };
+  state3.import = imp;
+  try {
+    const entries = await projectEntries(ctx.paths.repo, source_sha, project);
+    const request = entries.find((e) => e.path === IMPORT_PATH);
+    if (!request)
+      throw new ImportRefused(
+        "request_invalid",
+        [],
+        "There is no .ofree/import.json naming a zip to unpack."
+      );
+    imp.requestSha = request.sha;
+    const parsed = parseImport(
+      (0, import_node_fs6.readFileSync)((0, import_node_path3.join)(workspace, ...IMPORT_PATH.split("/")), "utf8")
+    );
+    if (!parsed.ok)
+      throw new ImportRefused(
+        "request_invalid",
+        [],
+        parsed.reason === "newer" ? ".ofree/import.json was written by a newer ofree; this engine leaves it as it is." : ".ofree/import.json cannot be read."
+      );
+    if (parsed.failure !== null)
+      throw new ImportRefused(
+        "request_invalid",
+        [],
+        "This request already failed; the app writes a new one to try again."
+      );
+    imp.raw = parsed.raw;
+    imp.zip = parsed.request.zip;
+    imp.rewrite = true;
+    if (zipNameProblem(imp.zip) !== null || !/\.zip$/i.test(imp.zip))
+      throw new ImportRefused(
+        "request_invalid",
+        [],
+        `${imp.zip} is not a zip's path inside the project.`
+      );
+    const zipEntry = entries.find((e) => e.path === imp.zip);
+    if (!zipEntry || zipEntry.mode !== "100644")
+      throw new ImportRefused("zip_missing");
+    imp.zipSha = zipEntry.sha;
+    const zipAbs = (0, import_node_path3.join)(workspace, ...imp.zip.split("/"));
+    const stat2 = (0, import_node_fs6.lstatSync)(zipAbs);
+    if (!stat2.isFile()) throw new ImportRefused("zip_missing");
+    if (stat2.size > MAX_ZIP_BYTES)
+      throw new ImportRefused("zip_limit", [
+        { name: "", reason: "The zip is larger than 100 MB." }
+      ]);
+    const bytes2 = new Uint8Array((0, import_node_fs6.readFileSync)(zipAbs));
+    const read = bytesReader(bytes2);
+    let listed;
+    try {
+      listed = await readZipDirectory(read, bytes2.byteLength);
+    } catch (err) {
+      if (err instanceof ZipReadError)
+        throw new ImportRefused("zip_read", [
+          { name: "", reason: `${err.message}.` }
+        ]);
+      throw err;
+    }
+    const checked = checkZip(listed, bytes2.byteLength);
+    if (checked.kind === "refused")
+      throw new ImportRefused(checked.code, checked.problems);
+    const { targets, taken } = zipTargets(
+      checked.files,
+      entries.filter((e) => e.path !== IMPORT_PATH),
+      folderOf2(imp.zip)
+    );
+    for (const t of targets) {
+      if (t.same === void 0) continue;
+      const data = inflate(
+        t.entry,
+        await zipEntryData(read, bytes2.byteLength, t.entry)
+      );
+      if (t.same.sha !== blobSha(data) || t.same.mode !== "100644")
+        taken.push({ name: t.entry.name, reason: TAKEN_DIFFERENT });
+    }
+    if (taken.length > 0)
+      throw new ImportRefused(
+        "target_taken",
+        [...taken].sort((a, b) => a.name.localeCompare(b.name))
+      );
+    const staging = stagingDir(ctx.paths);
+    (0, import_node_fs6.rmSync)(staging, { recursive: true, force: true });
+    for (const t of targets) {
+      if (t.same !== void 0) continue;
+      const data = inflate(
+        t.entry,
+        await zipEntryData(read, bytes2.byteLength, t.entry)
+      );
+      const abs = (0, import_node_path3.join)(staging, ...t.path.split("/"));
+      (0, import_node_fs6.mkdirSync)((0, import_node_path3.dirname)(abs), { recursive: true });
+      (0, import_node_fs6.writeFileSync)(abs, data);
+      imp.files.push({
+        path: t.path,
+        size: data.byteLength,
+        sha: blobSha(data)
+      });
+    }
+    ctx.log(
+      `Unpacked ${imp.files.length} file(s) from ${imp.zip}${checked.skipped > 0 ? ` (${checked.skipped} entries a Mac adds were left out)` : ""}`
+    );
+  } catch (err) {
+    if (!(err instanceof ImportRefused)) throw err;
+    imp.files = [];
+    imp.failure = {
+      code: err.code,
+      message: err.message,
+      problems: err.problems
+    };
+    ctx.log(`Not unpacked: ${err.code}: ${err.message}`);
+    for (const p of err.problems.slice(0, 20))
+      ctx.log(`  ${p.name || "(the zip)"}: ${p.reason}`);
+  }
+}
+async function publishImport(ctx, state3) {
+  const imp = state3.import;
+  if (!imp) return { kind: "failed", message: "prepare left no import" };
+  const { project, build_id, source_sha } = state3.inputs;
+  if (imp.failure !== null && !imp.rewrite) {
+    ctx.summary(summaryOf(imp, null));
+    return { kind: "stale", message: "the request was not rewritten" };
+  }
+  if (!ctx.ref)
+    return { kind: "failed", message: "The run is not on a branch" };
+  const branch = ctx.ref;
+  const trailer = [
+    "",
+    `Ofree-Build: ${build_id}`,
+    `Ofree-Source: ${source_sha}`,
+    `Ofree-Engine: ${ctx.engineVersion}`,
+    ""
+  ];
+  const zipPath = repoPath(project, imp.zip);
+  const requestPath = repoPath(project, IMPORT_PATH);
+  const change = imp.failure === null ? {
+    add: imp.files.map((f) => ({
+      path: repoPath(project, f.path),
+      abs: (0, import_node_path3.join)(stagingDir(ctx.paths), ...f.path.split("/"))
+    })),
+    remove: [zipPath, requestPath],
+    write: [],
+    message: [
+      `ofree: unpack ${zipPath} (${imp.files.length} file${imp.files.length === 1 ? "" : "s"})`,
+      ...trailer
+    ].join("\n")
+  } : {
+    add: [],
+    remove: [],
+    write: [
+      {
+        path: requestPath,
+        text: importFailureText(imp.raw, {
+          zip: imp.zip,
+          code: imp.failure.code,
+          message: imp.failure.message,
+          problems: imp.failure.problems,
+          build_id
+        })
+      }
+    ],
+    message: [`ofree: could not unpack ${zipPath}`, ...trailer].join(
+      "\n"
+    )
+  };
+  const result = await commitChange(ctx, branch, change, {
+    zip: zipPath,
+    zipSha: imp.zipSha,
+    request: requestPath,
+    requestSha: imp.requestSha
+  });
+  ctx.summary(summaryOf(imp, result));
+  return result;
+}
+async function commitChange(ctx, branch, change, read) {
+  const dir = ctx.paths.repo;
+  const index = (0, import_node_path3.join)(ctx.paths.work, "import.index");
+  const base = { ...gitEnv(ctx.remote, ctx.token), ...BOT };
+  const git = (args, o = {}) => run("git", ["-C", dir, ...args], {
+    env: o.index ? { ...base, GIT_INDEX_FILE: index } : base,
+    timeoutMs: 3e5,
+    ...o.input !== void 0 ? { input: o.input } : {}
+  });
+  const must = async (args, o = {}) => {
+    const r = await git(args, o);
+    if (r.code !== 0)
+      throw new Error(
+        `git ${args[0]} failed: ${r.output.trim().split("\n").slice(-3).join(" ")}`
+      );
+    return r.output.trim();
+  };
+  const shaAt = async (commit, path12) => {
+    const r = await git(["rev-parse", "--verify", "-q", `${commit}:${path12}`]);
+    return r.code === 0 ? r.output.trim() : null;
+  };
+  const added = /* @__PURE__ */ new Map();
+  if (change.add.length > 0) {
+    const shas = (await must(["hash-object", "-w", "--stdin-paths"], {
+      input: change.add.map((a) => a.abs).join("\n") + "\n"
+    })).split("\n");
+    change.add.forEach((a, i) => added.set(a.path, shas[i] ?? ""));
+  }
+  for (const w of change.write) {
+    const tmp = (0, import_node_path3.join)(ctx.paths.work, "import-write");
+    (0, import_node_fs6.writeFileSync)(tmp, w.text);
+    added.set(w.path, await must(["hash-object", "-w", tmp]));
+  }
+  try {
+    for (let attempt2 = 1; attempt2 <= IMPORT_ATTEMPTS; attempt2++) {
+      const fetched = await git([
+        "fetch",
+        "-q",
+        "--no-tags",
+        "--depth=1",
+        "--filter=blob:none",
+        "origin",
+        `refs/${branch}`
+      ]);
+      if (fetched.code !== 0)
+        return {
+          kind: "failed",
+          message: `Fetching ${branch} failed: ${fetched.output.trim().split("\n").slice(-2).join(" ")}`
+        };
+      const head = await must(["rev-parse", "FETCH_HEAD"]);
+      const [zipNow, requestNow] = await Promise.all([
+        shaAt(head, read.zip),
+        shaAt(head, read.request)
+      ]);
+      if (zipNow !== read.zipSha || requestNow !== read.requestSha) {
+        const landed = change.remove.length > 0 && zipNow === null && requestNow === null && (await Promise.all(
+          [...added].map(async ([p, s]) => await shaAt(head, p) === s)
+        )).every(Boolean);
+        if (landed) {
+          ctx.log(
+            `${branch} already holds this import (an earlier push landed)`
+          );
+          return { kind: "committed", commit: null };
+        }
+        return {
+          kind: "stale",
+          message: `${read.zip} or its request changed on ${branch} since this run read them; nothing is written`
+        };
+      }
+      (0, import_node_fs6.rmSync)(index, { force: true });
+      await must(["read-tree", head], { index: true });
+      const lines = [...added].map(([p, s]) => `100644 ${s}	${p}`);
+      if (lines.length > 0)
+        await must(["update-index", "--index-info"], {
+          input: lines.join("\n") + "\n",
+          index: true
+        });
+      if (change.remove.length > 0)
+        await must(["update-index", "--force-remove", "--", ...change.remove], {
+          index: true
+        });
+      const tree = await must(["write-tree", "--missing-ok"], { index: true });
+      const commit = await must(["commit-tree", tree, "-p", head, "-F", "-"], {
+        input: change.message
+      });
+      ctx.beforePush?.();
+      const pushed = await git([
+        "push",
+        "-q",
+        "origin",
+        `${commit}:refs/${branch}`
+      ]);
+      if (pushed.code === 0) {
+        ctx.log(`Committed ${commit} on ${branch} (attempt ${attempt2})`);
+        return { kind: "committed", commit };
+      }
+      if (!/non-fast-forward|fetch first|stale info|rejected/i.test(pushed.output))
+        return {
+          kind: "failed",
+          message: `GitHub refused the push: ${pushed.output.trim().split("\n").slice(-2).join(" ")}`
+        };
+      const now = await git(["ls-remote", "origin", `refs/${branch}`]);
+      if (now.output.trim().startsWith(head))
+        return {
+          kind: "failed",
+          message: `GitHub refused the push: ${pushed.output.trim().split("\n").slice(-2).join(" ")}`
+        };
+      ctx.log(
+        `${branch} moved during the import (attempt ${attempt2}); starting again on its new head`
+      );
+    }
+    return {
+      kind: "failed",
+      message: `${branch} kept moving: ${IMPORT_ATTEMPTS} attempts failed`
+    };
+  } finally {
+    (0, import_node_fs6.rmSync)(index, { force: true });
+  }
+}
+function summaryOf(imp, result) {
+  const lines = ["## ofree: unpack", ""];
+  if (imp.failure === null) {
+    lines.push(
+      result?.kind === "committed" ? `Unpacked **${imp.files.length}** file(s) from \`${imp.zip}\` in one commit.` : `The files of \`${imp.zip}\` were unpacked, but not committed: ${result?.kind === "failed" || result?.kind === "stale" ? result.message : "unknown"}.`
+    );
+    return lines.join("\n") + "\n";
+  }
+  lines.push(
+    `\`${imp.zip || "the zip"}\` was not unpacked: ${imp.failure.message}`,
+    ""
+  );
+  if (imp.failure.problems.length > 0) {
+    lines.push("| Entry | Reason |", "|---|---|");
+    for (const p of imp.failure.problems.slice(0, 50))
+      lines.push(
+        `| ${p.name ? `\`${p.name.replace(/[`|]/g, "?")}\`` : "the zip"} | ${p.reason} |`
+      );
+  }
+  return lines.join("\n") + "\n";
+}
+var importFailed = (state3) => state3.import !== null && state3.import.failure !== null;
+
 // engine/src/stages/compile.ts
-var import_node_fs12 = require("node:fs");
+var import_node_fs14 = require("node:fs");
 var import_node_os5 = require("node:os");
-var import_node_path10 = require("node:path");
+var import_node_path11 = require("node:path");
 
 // packages/tex-scan/src/files.ts
 function normalize(path12) {
@@ -70259,10 +71532,10 @@ function normalize(path12) {
   }
   return out.length ? out.join("/") : ".";
 }
-function join8(...parts) {
+function join10(...parts) {
   return normalize(parts.filter((p) => p !== "" && p !== ".").join("/"));
 }
-function dirname5(path12) {
+function dirname6(path12) {
   const i = path12.lastIndexOf("/");
   return i <= 0 ? "." : path12.slice(0, i);
 }
@@ -70323,11 +71596,11 @@ function includeTargets(text, base, fileDir) {
   const out = [];
   for (const m of text.matchAll(INCLUDE_RE)) {
     for (const cand of withTex(m[1]))
-      out.push(join8(base, cand), join8(fileDir, cand));
+      out.push(join10(base, cand), join10(fileDir, cand));
   }
   for (const m of text.matchAll(IMPORT_RE)) {
     for (const cand of withTex(m[2]))
-      out.push(join8(base, m[1], cand), join8(fileDir, m[1], cand));
+      out.push(join10(base, m[1], cand), join10(fileDir, m[1], cand));
   }
   return out.filter((p) => p !== null);
 }
@@ -70336,9 +71609,9 @@ function findRoots(project, files) {
   for (const f of files) texts.set(f, stripComments(project.read(f) ?? ""));
   const included = /* @__PURE__ */ new Set();
   for (const [f, text] of texts) {
-    const fileDir = dirname5(f);
+    const fileDir = dirname6(f);
     const bases = [fileDir];
-    while (bases.at(-1) !== ".") bases.push(dirname5(bases.at(-1) ?? "."));
+    while (bases.at(-1) !== ".") bases.push(dirname6(bases.at(-1) ?? "."));
     for (const b of bases) {
       for (const t of includeTargets(text, b, fileDir)) included.add(t);
     }
@@ -70355,7 +71628,7 @@ function chooseMain(project, files, candidates) {
   for (const f of files) {
     const m = ROOT_DIRECTIVE.exec(head(f));
     if (!m) continue;
-    const target = join8(dirname5(f), withTex(m[1])[0] ?? "");
+    const target = join10(dirname6(f), withTex(m[1])[0] ?? "");
     if (target !== null && target !== f) {
       rootTargets.add(target);
       parts.add(f);
@@ -70374,15 +71647,15 @@ function chooseMain(project, files, candidates) {
   const targeted = pool2.filter((f) => rootTargets.has(f));
   if (targeted.length) return pick(targeted, "named by % !TeX root");
   const defaults2 = /* @__PURE__ */ new Set();
-  for (const dir of /* @__PURE__ */ new Set(["", ...pool2.map((f) => dirname5(f))])) {
+  for (const dir of /* @__PURE__ */ new Set(["", ...pool2.map((f) => dirname6(f))])) {
     for (const name of [".latexmkrc", "latexmkrc"]) {
-      const rc = join8(dir, name);
+      const rc = join10(dir, name);
       if (rc === null || !project.exists(rc)) continue;
       const m = /@default_files\s*=\s*\(([^)]*)\)/.exec(
         (project.read(rc) ?? "").replace(/(^|\s)#.*$/gm, "$1")
       );
       for (const q of m?.[1]?.matchAll(/['"]([^'"*?]+)['"]/g) ?? []) {
-        const listed2 = join8(dir, withTex(q[1] ?? "")[0] ?? "");
+        const listed2 = join10(dir, withTex(q[1] ?? "")[0] ?? "");
         if (listed2 !== null) defaults2.add(listed2);
       }
     }
@@ -70420,7 +71693,7 @@ function engineFromName(name) {
 }
 function readLatexmkrc(project, dir) {
   for (const name of [".latexmkrc", "latexmkrc"]) {
-    const path12 = join8(dir, name);
+    const path12 = join10(dir, name);
     if (path12 === null || !project.exists(path12)) continue;
     const text = (project.read(path12) ?? "").replace(/(^|\s)#.*$/gm, "$1");
     const commands = /* @__PURE__ */ new Map();
@@ -70915,11 +72188,11 @@ function scanText(acc, project, cwd, fileRel, raw, isLocalPackage) {
     const name = m[1].trim();
     const dirs = [
       cwd,
-      dirname5(fileRel),
-      ...acc.graphicsPaths.map((p) => join8(cwd, p))
+      dirname6(fileRel),
+      ...acc.graphicsPaths.map((p) => join10(cwd, p))
     ].filter((d) => d !== null);
     const has = (d, file) => {
-      const path12 = join8(d, file);
+      const path12 = join10(d, file);
       return path12 !== null && project.exists(path12);
     };
     const eps = /\.e?ps$/i.test(name) || !extname2(name) && dirs.some(
@@ -70927,7 +72200,7 @@ function scanText(acc, project, cwd, fileRel, raw, isLocalPackage) {
     );
     if (eps) acc.hasEps = ref(m.index);
   }
-  const fileDir = dirname5(fileRel);
+  const fileDir = dirname6(fileRel);
   const inputs = [];
   for (const m of text.matchAll(INCLUDE_RE)) {
     const name = m[1].trim();
@@ -70937,8 +72210,8 @@ function scanText(acc, project, cwd, fileRel, raw, isLocalPackage) {
       name,
       index: m.index,
       candidates: withTex(name).flatMap((c) => [
-        join8(cwd, c),
-        join8(fileDir, c)
+        join10(cwd, c),
+        join10(fileDir, c)
       ])
     });
   }
@@ -70949,8 +72222,8 @@ function scanText(acc, project, cwd, fileRel, raw, isLocalPackage) {
       name,
       index: m.index,
       candidates: withTex(name).flatMap((c) => [
-        join8(cwd, c),
-        join8(fileDir, c)
+        join10(cwd, c),
+        join10(fileDir, c)
       ])
     });
   }
@@ -70961,8 +72234,8 @@ function scanText(acc, project, cwd, fileRel, raw, isLocalPackage) {
       name,
       index: m.index,
       candidates: withTex(name).flatMap((c) => [
-        join8(cwd, m[1] ?? "", c),
-        join8(fileDir, m[1] ?? "", c)
+        join10(cwd, m[1] ?? "", c),
+        join10(fileDir, m[1] ?? "", c)
       ])
     });
   }
@@ -70993,7 +72266,7 @@ function absorbLocalFiles(acc, project, cwd) {
   while (changed) {
     changed = false;
     for (const file of [...acc.requires.keys()]) {
-      const local = join8(cwd, file);
+      const local = join10(cwd, file);
       if (local === null || !project.exists(local)) continue;
       acc.requires.delete(file);
       if (/\.(sty|cls)$/.test(file) && !acc.visited.has(local)) {
@@ -71080,7 +72353,7 @@ function chooseEngine(acc, rc, forced) {
   return found("pdflatex", "default", null, "default");
 }
 function planDocument(project, root, opts = {}) {
-  const cwdRel = opts.cwd ?? dirname5(root);
+  const cwdRel = opts.cwd ?? dirname6(root);
   const cwd = normalize(cwdRel) ?? ".";
   const collect = (branches) => {
     const acc2 = {
@@ -72146,8 +73419,8 @@ function diagnose(log3, blg = "", ctx = NO_CONTEXT, workspaceFile = (f) => f.sta
 }
 
 // engine/src/compile.ts
-var import_node_fs4 = require("node:fs");
-var import_node_path2 = require("node:path");
+var import_node_fs7 = require("node:fs");
+var import_node_path4 = require("node:path");
 
 // engine/src/policy.ts
 var OUTSIDE_HINT = "A document may read and write only inside its own folder and the TeX installation. Copy the file into the project, next to the document or in a folder below it, and refer to it by that path.";
@@ -72235,80 +73508,6 @@ function latexmkrcBeyondSettings(text) {
   }
   return null;
 }
-
-// engine/src/util/exec.ts
-var import_node_child_process = require("node:child_process");
-var OUTPUT_CAP = 16 * 1024 * 1024;
-function run(cmd, args, opts = {}) {
-  return new Promise((resolve4) => {
-    const child2 = (0, import_node_child_process.spawn)(cmd, args, {
-      cwd: opts.cwd,
-      env: opts.env ?? process.env,
-      stdio: [opts.input === void 0 ? "ignore" : "pipe", "pipe", "pipe"],
-      shell: false,
-      detached: true
-    });
-    const killTree = (signal) => {
-      try {
-        if (child2.pid !== void 0) process.kill(-child2.pid, signal);
-      } catch {
-        child2.kill(signal);
-      }
-    };
-    const chunks = [];
-    let size = 0;
-    const keep = (b) => {
-      chunks.push(b);
-      size += b.length;
-      while (size > OUTPUT_CAP && chunks.length > 1)
-        size -= chunks.shift()?.length ?? 0;
-    };
-    child2.stdout?.on("data", keep);
-    child2.stderr?.on("data", keep);
-    if (opts.input !== void 0) child2.stdin?.end(opts.input);
-    let timedOut = false;
-    const timer = opts.timeoutMs ? setTimeout(() => {
-      timedOut = true;
-      killTree("SIGKILL");
-    }, opts.timeoutMs) : void 0;
-    child2.on("error", (err) => {
-      clearTimeout(timer);
-      resolve4({ code: 127, output: String(err), timedOut });
-    });
-    child2.on("close", (code2) => {
-      clearTimeout(timer);
-      resolve4({
-        code: code2 ?? 1,
-        output: Buffer.concat(chunks).toString("utf8"),
-        timedOut
-      });
-    });
-  });
-}
-async function pool(items, limit, task) {
-  const results = new Array(items.length);
-  let next = 0;
-  const worker = async () => {
-    while (next < items.length) {
-      const i = next++;
-      results[i] = await task(items[i], i);
-    }
-  };
-  await Promise.all(
-    Array.from({ length: Math.min(limit, items.length) }, worker)
-  );
-  return results;
-}
-var Mutex2 = class {
-  tail = Promise.resolve();
-  lock(fn) {
-    const result = this.tail.then(fn, fn);
-    this.tail = result.catch(() => void 0);
-    return result;
-  }
-};
-var seconds = (since) => Math.round((performance.now() - since) / 100) / 10;
-var tail = (s, n = 40) => s.trimEnd().split("\n").slice(-n).join("\n");
 
 // engine/src/compile.ts
 var EXTRA_LATEXMKRC = `# Added by ofree.
@@ -72512,13 +73711,13 @@ function luaGuardArgs(guard) {
   return [`-pdflualatex=lualatex --lua=${guard} %O %S`];
 }
 function writeStub(dir, name) {
-  if (!/\.(sty|tex)$/.test(name) || (0, import_node_path2.isAbsolute)(name) || name.split(/[\\/]/).includes(".."))
+  if (!/\.(sty|tex)$/.test(name) || (0, import_node_path4.isAbsolute)(name) || name.split(/[\\/]/).includes(".."))
     return false;
   if (!/^[A-Za-z0-9._/-]+$/.test(name)) return false;
-  const path12 = (0, import_node_path2.join)(dir, name);
-  (0, import_node_fs4.mkdirSync)((0, import_node_path2.dirname)(path12), { recursive: true });
-  const provides = `\\ProvidesPackage{${(0, import_node_path2.basename)(name, ".sty")}}[2000/01/01 Stand-in written by ofree: the real package was not found]`;
-  (0, import_node_fs4.writeFileSync)(
+  const path12 = (0, import_node_path4.join)(dir, name);
+  (0, import_node_fs7.mkdirSync)((0, import_node_path4.dirname)(path12), { recursive: true });
+  const provides = `\\ProvidesPackage{${(0, import_node_path4.basename)(name, ".sty")}}[2000/01/01 Stand-in written by ofree: the real package was not found]`;
+  (0, import_node_fs7.writeFileSync)(
     path12,
     name.endsWith(".sty") ? `${provides}
 \\DeclareOption*{}
@@ -72535,28 +73734,28 @@ function similarFiles(dir, name) {
   const close = [];
   let seen = 0;
   const walk = (d, depth) => {
-    for (const e of (0, import_node_fs4.readdirSync)(d, { withFileTypes: true })) {
+    for (const e of (0, import_node_fs7.readdirSync)(d, { withFileTypes: true })) {
       if (++seen > 2e4 || out.length >= 3) return;
       if (e.name.startsWith(".") || e.name === "node_modules") continue;
-      const full = (0, import_node_path2.join)(d, e.name);
+      const full = (0, import_node_path4.join)(d, e.name);
       if (e.isDirectory()) {
         if (depth < 6) walk(full, depth + 1);
         continue;
       }
-      const rel = (0, import_node_path2.relative)(dir, full);
+      const rel = (0, import_node_path4.relative)(dir, full);
       const l = rel.toLowerCase();
-      if (rel !== name && (l === want || (0, import_node_path2.basename)(stem(l)) === (0, import_node_path2.basename)(stem(want)) || (0, import_node_path2.basename)(l) === (0, import_node_path2.basename)(want)))
+      if (rel !== name && (l === want || (0, import_node_path4.basename)(stem(l)) === (0, import_node_path4.basename)(stem(want)) || (0, import_node_path4.basename)(l) === (0, import_node_path4.basename)(want)))
         out.push(rel);
-      else if (isCloseName((0, import_node_path2.basename)(stem(l)), (0, import_node_path2.basename)(stem(want))))
+      else if (isCloseName((0, import_node_path4.basename)(stem(l)), (0, import_node_path4.basename)(stem(want))))
         close.push(rel);
     }
   };
   walk(dir, 0);
   return out.length ? out : close.slice(0, 3);
 }
-var toPosix = (p) => p.split(import_node_path2.sep).join("/");
+var toPosix = (p) => p.split(import_node_path4.sep).join("/");
 async function attempt(workspace, doc, engine, force, opts, env2, timeoutMs) {
-  const cwd = (0, import_node_path2.resolve)(workspace, doc.cwd);
+  const cwd = (0, import_node_path4.resolve)(workspace, doc.cwd);
   const started = Date.now();
   const args = latexmkArgs({
     engine,
@@ -72569,24 +73768,24 @@ async function attempt(workspace, doc, engine, force, opts, env2, timeoutMs) {
   });
   const latexmk = opts.latexmk ?? ((a, o) => run("latexmk", a, o));
   const r = await latexmk(args, { cwd, env: env2, timeoutMs });
-  const job = (0, import_node_path2.basename)(doc.target).replace(/\.tex$/, "");
-  const dirs = [.../* @__PURE__ */ new Set([cwd, (0, import_node_path2.resolve)(cwd, (0, import_node_path2.dirname)(doc.target))])];
+  const job = (0, import_node_path4.basename)(doc.target).replace(/\.tex$/, "");
+  const dirs = [.../* @__PURE__ */ new Set([cwd, (0, import_node_path4.resolve)(cwd, (0, import_node_path4.dirname)(doc.target))])];
   let output2 = r.output;
   const files = {};
   for (const ext2 of [".log", ".blg"]) {
-    const path12 = dirs.map((d) => (0, import_node_path2.join)(d, job + ext2)).find((p) => (0, import_node_fs4.existsSync)(p));
+    const path12 = dirs.map((d) => (0, import_node_path4.join)(d, job + ext2)).find((p) => (0, import_node_fs7.existsSync)(p));
     if (path12)
       output2 += `
 ==> ${job}${ext2}
-` + (files[ext2] = (0, import_node_fs4.readFileSync)(path12, "latin1"));
+` + (files[ext2] = (0, import_node_fs7.readFileSync)(path12, "latin1"));
   }
   const written = /Output written on "?([^"\n(]+?)\.(?:pdf|xdv|dvi)"?\s*\(/g;
   const fromLog = [...r.output.matchAll(written)].map(
-    (m) => (0, import_node_path2.resolve)(cwd, `${(m[1] ?? "").trim()}.pdf`)
+    (m) => (0, import_node_path4.resolve)(cwd, `${(m[1] ?? "").trim()}.pdf`)
   );
   const upToDate = r.code === 0 && /All targets .* are up-to-date/.test(r.output);
-  const fresh = (p) => p.startsWith(workspace + import_node_path2.sep) && (0, import_node_fs4.existsSync)(p) && (upToDate || (0, import_node_fs4.statSync)(p).mtimeMs >= started - 2e3);
-  const pdfAbs = /^x?dvipdfmx:fatal:/m.test(r.output) ? void 0 : [...fromLog.reverse(), ...dirs.map((d) => (0, import_node_path2.join)(d, `${job}.pdf`))].find(
+  const fresh = (p) => p.startsWith(workspace + import_node_path4.sep) && (0, import_node_fs7.existsSync)(p) && (upToDate || (0, import_node_fs7.statSync)(p).mtimeMs >= started - 2e3);
+  const pdfAbs = /^x?dvipdfmx:fatal:/m.test(r.output) ? void 0 : [...fromLog.reverse(), ...dirs.map((d) => (0, import_node_path4.join)(d, `${job}.pdf`))].find(
     fresh
   );
   const synctexAbs = pdfAbs?.replace(/\.pdf$/, ".synctex.gz");
@@ -72597,8 +73796,8 @@ async function attempt(workspace, doc, engine, force, opts, env2, timeoutMs) {
     runOutput: r.output,
     log: files[".log"],
     blg: files[".blg"],
-    pdf: pdfAbs ? toPosix((0, import_node_path2.relative)(workspace, pdfAbs)) : null,
-    synctex: synctexAbs && (0, import_node_fs4.existsSync)(synctexAbs) ? toPosix((0, import_node_path2.relative)(workspace, synctexAbs)) : null
+    pdf: pdfAbs ? toPosix((0, import_node_path4.relative)(workspace, pdfAbs)) : null,
+    synctex: synctexAbs && (0, import_node_fs7.existsSync)(synctexAbs) ? toPosix((0, import_node_path4.relative)(workspace, synctexAbs)) : null
   };
 }
 async function compileDocument(workspace, doc, opts, env2, recovery) {
@@ -72618,10 +73817,10 @@ async function compileDocument(workspace, doc, opts, env2, recovery) {
   let findings;
   let rounds = 0;
   const stubs = /* @__PURE__ */ new Set();
-  const stubDir = (0, import_node_path2.join)(opts.stubDir, doc.root.replace(/\W+/g, "-"));
+  const stubDir = (0, import_node_path4.join)(opts.stubDir, doc.root.replace(/\W+/g, "-"));
   const attemptEnv = () => {
     const e = env2();
-    return stubs.size ? { ...e, TEXINPUTS: [stubDir, e["TEXINPUTS"] ?? ""].join(import_node_path2.delimiter) } : e;
+    return stubs.size ? { ...e, TEXINPUTS: [stubDir, e["TEXINPUTS"] ?? ""].join(import_node_path4.delimiter) } : e;
   };
   while (rounds < MAX_ROUNDS && Date.now() < deadline) {
     rounds++;
@@ -72690,7 +73889,7 @@ async function compileDocument(workspace, doc, opts, env2, recovery) {
     if (!opts.stopOnFirstError) {
       const absent = findings.missing.filter((m) => m.kind === "file" && !stubs.has(m.name)).map((m) => m.name);
       if (stubs.size === 0 && absent.length)
-        (0, import_node_fs4.rmSync)(stubDir, { recursive: true, force: true });
+        (0, import_node_fs7.rmSync)(stubDir, { recursive: true, force: true });
       const written = absent.filter((name) => writeStub(stubDir, name));
       if (written.length) {
         for (const name of written) stubs.add(name);
@@ -72705,14 +73904,14 @@ async function compileDocument(workspace, doc, opts, env2, recovery) {
   }
   if (!last || !findings) throw new Error(`${doc.root}: no attempt was made`);
   const timedOut = last.timedOut || Date.now() >= deadline && !(last.code === 0 && last.pdf);
-  const cwdAbs = (0, import_node_path2.resolve)(workspace, doc.cwd);
+  const cwdAbs = (0, import_node_path4.resolve)(workspace, doc.cwd);
   const context3 = {
     sources: () => doc.sources.flatMap((f) => {
       try {
         return [
           {
-            file: toPosix((0, import_node_path2.relative)(cwdAbs, (0, import_node_path2.join)(workspace, f))),
-            text: (0, import_node_fs4.readFileSync)((0, import_node_path2.join)(workspace, f), "utf8")
+            file: toPosix((0, import_node_path4.relative)(cwdAbs, (0, import_node_path4.join)(workspace, f))),
+            text: (0, import_node_fs7.readFileSync)((0, import_node_path4.join)(workspace, f), "utf8")
           }
         ];
       } catch {
@@ -72723,14 +73922,14 @@ async function compileDocument(workspace, doc, opts, env2, recovery) {
     required: (name) => {
       const ref = Object.hasOwn(doc.requires, name) ? doc.requires[name] : void 0;
       return ref && {
-        file: toPosix((0, import_node_path2.relative)(cwdAbs, (0, import_node_path2.join)(workspace, ref.file))),
+        file: toPosix((0, import_node_path4.relative)(cwdAbs, (0, import_node_path4.join)(workspace, ref.file))),
         line: ref.line
       };
     }
   };
   const inProject = (f) => {
-    const abs = (0, import_node_path2.resolve)(cwdAbs, f);
-    return abs.startsWith(workspace + import_node_path2.sep) ? toPosix((0, import_node_path2.relative)(cwdAbs, abs)) : void 0;
+    const abs = (0, import_node_path4.resolve)(cwdAbs, f);
+    return abs.startsWith(workspace + import_node_path4.sep) ? toPosix((0, import_node_path4.relative)(cwdAbs, abs)) : void 0;
   };
   const diagnosis2 = diagnose(
     last.log ?? last.runOutput,
@@ -72808,7 +74007,7 @@ async function compileAll(workspace, docs, opts, env2, recovery) {
 }
 
 // engine/src/env.ts
-var import_node_path3 = require("node:path");
+var import_node_path5 = require("node:path");
 var KEPT = [
   "PATH",
   "HOME",
@@ -72826,15 +74025,15 @@ function texEnv(from, tree) {
     if (value !== void 0) env2[name] = value;
   }
   if (!tree) return env2;
-  env2["PATH"] = `${tree.bin}${import_node_path3.delimiter}${env2["PATH"] ?? "/usr/bin:/bin"}`;
+  env2["PATH"] = `${tree.bin}${import_node_path5.delimiter}${env2["PATH"] ?? "/usr/bin:/bin"}`;
   env2["PAR_GLOBAL_TEMP"] = `${tree.texdir}/.ofree/par`;
   env2["max_print_line"] = "10000";
   env2["error_line"] = "254";
   env2["half_error_line"] = "238";
   if (tree.extraTexInputs.length)
-    env2["TEXINPUTS"] = [...tree.extraTexInputs, ""].join(import_node_path3.delimiter);
+    env2["TEXINPUTS"] = [...tree.extraTexInputs, ""].join(import_node_path5.delimiter);
   if (tree.extraFontDirs.length)
-    env2["OSFONTDIR"] = tree.extraFontDirs.join(import_node_path3.delimiter);
+    env2["OSFONTDIR"] = tree.extraFontDirs.join(import_node_path5.delimiter);
   if (tree.fontconfigFile) env2["FONTCONFIG_FILE"] = tree.fontconfigFile;
   if (tree.sourceDateEpoch !== null) {
     env2["SOURCE_DATE_EPOCH"] = String(tree.sourceDateEpoch);
@@ -73190,16 +74389,16 @@ cb_register("find_data_file", default_data_file)
 }
 
 // engine/src/provision.ts
-var import_node_fs8 = require("node:fs");
+var import_node_fs11 = require("node:fs");
 
 // engine/src/fonts.ts
-var import_node_fs6 = require("node:fs");
-var import_node_path5 = require("node:path");
+var import_node_fs9 = require("node:fs");
+var import_node_path7 = require("node:path");
 
 // engine/src/tl/net.ts
-var import_node_crypto5 = require("node:crypto");
-var import_node_fs5 = require("node:fs");
-var import_node_path4 = require("node:path");
+var import_node_crypto6 = require("node:crypto");
+var import_node_fs8 = require("node:fs");
+var import_node_path6 = require("node:path");
 var MIRRORS = [
   "https://mirrors.mit.edu/CTAN",
   "https://mirrors.rit.edu/CTAN",
@@ -73266,7 +74465,7 @@ async function getPinned(url2, sha256, maxBytes) {
     const data = Buffer.from(await res.arrayBuffer());
     if (data.length > maxBytes)
       throw new NetworkError2(`${url2}: larger than ${maxBytes} bytes`);
-    if ((0, import_node_crypto5.createHash)("sha256").update(data).digest("hex") !== sha256)
+    if ((0, import_node_crypto6.createHash)("sha256").update(data).digest("hex") !== sha256)
       throw new NetworkError2(`${url2}: not the expected file (checksum)`);
     return data;
   }
@@ -73336,7 +74535,7 @@ async function fetchBytes(url2, retries = 3, backoffMs = 500) {
   );
 }
 function sha512(data) {
-  return (0, import_node_crypto5.createHash)("sha512").update(data).digest("hex");
+  return (0, import_node_crypto6.createHash)("sha512").update(data).digest("hex");
 }
 async function downloadAll(items, concurrency = 32) {
   let bytes2 = 0;
@@ -73347,8 +74546,8 @@ async function downloadAll(items, concurrency = 32) {
       if (sha512(data) !== item.sha512)
         throw new NetworkError2(`Checksum mismatch for ${item.url}`);
     }
-    (0, import_node_fs5.mkdirSync)((0, import_node_path4.dirname)(item.dest), { recursive: true });
-    (0, import_node_fs5.writeFileSync)(item.dest, data);
+    (0, import_node_fs8.mkdirSync)((0, import_node_path6.dirname)(item.dest), { recursive: true });
+    (0, import_node_fs8.writeFileSync)(item.dest, data);
     bytes2 += data.length;
   });
   return bytes2;
@@ -73568,7 +74767,7 @@ var MAX_FONT_BYTES = 32 * 1024 * 1024;
 function safeFontName(name) {
   return /^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,63}$/.test(name) && !name.includes("..");
 }
-var providable = (name) => safeFontName(name.trim()) && name.trim().length > 1 && (0, import_node_path5.extname)(name) !== ".tfm";
+var providable = (name) => safeFontName(name.trim()) && name.trim().length > 1 && (0, import_node_path7.extname)(name) !== ".tfm";
 function googleFamily(name) {
   let n = name.trim();
   if (FONT_FILE.test(n) || /^[A-Za-z0-9]+-[A-Za-z]+$/.test(n)) {
@@ -73613,8 +74812,8 @@ var Fonts = class {
     this.log = log3;
     this.work = work;
     this.ensureProgram = ensureProgram;
-    this.downloads = (0, import_node_path5.join)(texdir, "texmf-dist", "fonts", "truetype", "ofree");
-    this.aliases = (0, import_node_path5.join)(texdir, "texmf-dist", "tex", "latex", "ofree-fonts");
+    this.downloads = (0, import_node_path7.join)(texdir, "texmf-dist", "fonts", "truetype", "ofree");
+    this.aliases = (0, import_node_path7.join)(texdir, "texmf-dist", "tex", "latex", "ofree-fonts");
   }
   repositoryDir;
   env;
@@ -73629,23 +74828,23 @@ var Fonts = class {
   changed = false;
   /** Copies the project's font files where fontconfig and LuaTeX look. Returns how many. */
   async registerRepository(workspace) {
-    (0, import_node_fs6.rmSync)(this.repositoryDir, { recursive: true, force: true });
-    (0, import_node_fs6.mkdirSync)(this.repositoryDir, { recursive: true });
+    (0, import_node_fs9.rmSync)(this.repositoryDir, { recursive: true, force: true });
+    (0, import_node_fs9.mkdirSync)(this.repositoryDir, { recursive: true });
     const files = [];
     let seen = 0;
     const walk = (dir, depth) => {
-      for (const e of (0, import_node_fs6.readdirSync)(dir, { withFileTypes: true })) {
+      for (const e of (0, import_node_fs9.readdirSync)(dir, { withFileTypes: true })) {
         if (++seen > 5e4) return;
         if (e.name.startsWith(".") || e.name === "node_modules") continue;
-        const full = (0, import_node_path5.join)(dir, e.name);
+        const full = (0, import_node_path7.join)(dir, e.name);
         if (e.isDirectory() && depth < 8) walk(full, depth + 1);
-        else if (e.isFile() && FONT_FILE.test(e.name) && (0, import_node_fs6.statSync)(full).size < 64 * 1024 * 1024)
+        else if (e.isFile() && FONT_FILE.test(e.name) && (0, import_node_fs9.statSync)(full).size < 64 * 1024 * 1024)
           files.push(full);
       }
     };
     walk(workspace, 0);
     for (const f of files)
-      (0, import_node_fs6.copyFileSync)(f, (0, import_node_path5.join)(this.repositoryDir, (0, import_node_path5.basename)(f)));
+      (0, import_node_fs9.copyFileSync)(f, (0, import_node_path7.join)(this.repositoryDir, (0, import_node_path7.basename)(f)));
     if (files.length)
       await run("fc-cache", [this.repositoryDir], { env: this.env() });
     this.known = void 0;
@@ -73661,10 +74860,10 @@ var Fonts = class {
     return this.known;
   }
   async available(name) {
-    if ((0, import_node_fs6.existsSync)((0, import_node_path5.join)(this.aliases, fontspecAlias(name, {}).file)))
+    if ((0, import_node_fs9.existsSync)((0, import_node_path7.join)(this.aliases, fontspecAlias(name, {}).file)))
       return true;
     if (FONT_FILE.test(name)) {
-      if ((0, import_node_fs6.existsSync)((0, import_node_path5.join)(this.repositoryDir, name)) || (0, import_node_fs6.existsSync)((0, import_node_path5.join)(this.downloads, name)))
+      if ((0, import_node_fs9.existsSync)((0, import_node_path7.join)(this.repositoryDir, name)) || (0, import_node_fs9.existsSync)((0, import_node_path7.join)(this.downloads, name)))
         return true;
       return (await run("kpsewhich", [name], { env: this.env() })).code === 0;
     }
@@ -73678,9 +74877,9 @@ var Fonts = class {
    */
   async ctexWindows(dir) {
     if (await this.available("SimSun")) return void 0;
-    (0, import_node_fs6.mkdirSync)(dir, { recursive: true });
-    (0, import_node_fs6.writeFileSync)(
-      (0, import_node_path5.join)(dir, "ctex-fontset-windows.def"),
+    (0, import_node_fs9.mkdirSync)(dir, { recursive: true });
+    (0, import_node_fs9.writeFileSync)(
+      (0, import_node_path7.join)(dir, "ctex-fontset-windows.def"),
       [
         "% Written by ofree: the Windows fonts are not available on this",
         "% machine, so ctex's fontset=windows uses the Fandol fonts from TeX Live.",
@@ -73707,7 +74906,7 @@ var Fonts = class {
     const out = [];
     for (const name of names.filter(providable)) {
       if (await this.available(name)) {
-        if ((0, import_node_fs6.existsSync)((0, import_node_path5.join)(this.repositoryDir, name)) || await this.inRepository(name))
+        if ((0, import_node_fs9.existsSync)((0, import_node_path7.join)(this.repositoryDir, name)) || await this.inRepository(name))
           out.push({ name, source: "repository" });
         else out.push({ name, source: "available" });
         continue;
@@ -73719,15 +74918,15 @@ var Fonts = class {
   }
   /** Makes files just added visible to TeX and fontconfig. */
   async refresh() {
-    await run("mktexlsr", [(0, import_node_path5.join)(this.downloads, "..", "..", "..")], {
+    await run("mktexlsr", [(0, import_node_path7.join)(this.downloads, "..", "..", "..")], {
       env: this.env()
     });
-    if ((0, import_node_fs6.existsSync)(this.downloads))
+    if ((0, import_node_fs9.existsSync)(this.downloads))
       await run("fc-cache", [this.downloads], { env: this.env() });
     this.known = void 0;
   }
   async inRepository(name) {
-    if (!(0, import_node_fs6.existsSync)(this.repositoryDir) || (0, import_node_fs6.readdirSync)(this.repositoryDir).length === 0)
+    if (!(0, import_node_fs9.existsSync)(this.repositoryDir) || (0, import_node_fs9.readdirSync)(this.repositoryDir).length === 0)
       return false;
     const r = await run("fc-list", [":", "family", "file"], {
       env: this.env()
@@ -73826,7 +75025,7 @@ var Fonts = class {
     const stem = family.replace(/\s+/g, "");
     const existing = {};
     for (const [, s] of SHAPES3)
-      if ((0, import_node_fs6.existsSync)((0, import_node_path5.join)(this.downloads, `${stem}-${s}.ttf`)))
+      if ((0, import_node_fs9.existsSync)((0, import_node_path7.join)(this.downloads, `${stem}-${s}.ttf`)))
         existing[s] = `${stem}-${s}.ttf`;
     if (existing.Regular) return existing;
     const q = encodeURIComponent(family).replace(/%20/g, "+");
@@ -73846,7 +75045,7 @@ var Fonts = class {
       if (!res.ok) throw new Error(`Google Fonts answered ${res.status}`);
       const styles = parseGoogleCss(await res.text());
       if (!styles.length) continue;
-      (0, import_node_fs6.mkdirSync)(this.downloads, { recursive: true });
+      (0, import_node_fs9.mkdirSync)(this.downloads, { recursive: true });
       const files = {};
       for (const { style, url: url2 } of styles) {
         const r = await get(url2, { signal: AbortSignal.timeout(6e4) });
@@ -73855,7 +75054,7 @@ var Fonts = class {
         if (bytes2.length > MAX_FONT_BYTES || !looksLikeFont(bytes2))
           throw new Error(`${url2}: not a font file`);
         const file = `${stem}-${style}.ttf`;
-        (0, import_node_fs6.writeFileSync)((0, import_node_path5.join)(this.downloads, file), bytes2);
+        (0, import_node_fs9.writeFileSync)((0, import_node_path7.join)(this.downloads, file), bytes2);
         files[style] = file;
       }
       if (!files.Regular) continue;
@@ -73879,34 +75078,34 @@ var Fonts = class {
       sha256,
       MAX_ARCHIVE_BYTES
     );
-    const dir = (0, import_node_path5.join)(this.work, "corefonts", installer);
-    (0, import_node_fs6.rmSync)(dir, { recursive: true, force: true });
-    (0, import_node_fs6.mkdirSync)(dir, { recursive: true });
-    const exe = (0, import_node_path5.join)(dir, `${installer}.exe`);
-    (0, import_node_fs6.writeFileSync)(exe, bytes2);
-    const ttfs = await this.unpack(exe, dir) ? (0, import_node_fs6.readdirSync)(dir).filter((f) => /^[A-Za-z0-9_-]+\.ttf$/i.test(f)) : [];
+    const dir = (0, import_node_path7.join)(this.work, "corefonts", installer);
+    (0, import_node_fs9.rmSync)(dir, { recursive: true, force: true });
+    (0, import_node_fs9.mkdirSync)(dir, { recursive: true });
+    const exe = (0, import_node_path7.join)(dir, `${installer}.exe`);
+    (0, import_node_fs9.writeFileSync)(exe, bytes2);
+    const ttfs = await this.unpack(exe, dir) ? (0, import_node_fs9.readdirSync)(dir).filter((f) => /^[A-Za-z0-9_-]+\.ttf$/i.test(f)) : [];
     if (!ttfs.length)
       throw new Error(
         `${installer}.exe could not be unpacked (7z or cabextract is needed)`
       );
-    (0, import_node_fs6.mkdirSync)(this.downloads, { recursive: true });
+    (0, import_node_fs9.mkdirSync)(this.downloads, { recursive: true });
     for (const f of ttfs)
-      (0, import_node_fs6.copyFileSync)((0, import_node_path5.join)(dir, f), (0, import_node_path5.join)(this.downloads, f.toLowerCase()));
+      (0, import_node_fs9.copyFileSync)((0, import_node_path7.join)(dir, f), (0, import_node_path7.join)(this.downloads, f.toLowerCase()));
     this.changed = true;
     return true;
   }
   /** Downloads Selawik from Microsoft's release (pinned checksum; unzip only reads it). */
   async selawik() {
-    if ((0, import_node_fs6.existsSync)((0, import_node_path5.join)(this.downloads, SELAWIK.files.Regular))) return true;
+    if ((0, import_node_fs9.existsSync)((0, import_node_path7.join)(this.downloads, SELAWIK.files.Regular))) return true;
     const bytes2 = await getPinned(
       SELAWIK.url,
       SELAWIK.sha256,
       MAX_ARCHIVE_BYTES
     );
-    const zip2 = (0, import_node_path5.join)(this.work, "selawik.zip");
-    (0, import_node_fs6.mkdirSync)(this.work, { recursive: true });
-    (0, import_node_fs6.mkdirSync)(this.downloads, { recursive: true });
-    (0, import_node_fs6.writeFileSync)(zip2, bytes2);
+    const zip2 = (0, import_node_path7.join)(this.work, "selawik.zip");
+    (0, import_node_fs9.mkdirSync)(this.work, { recursive: true });
+    (0, import_node_fs9.mkdirSync)(this.downloads, { recursive: true });
+    (0, import_node_fs9.writeFileSync)(zip2, bytes2);
     const r = await run("unzip", [
       "-oqj",
       zip2,
@@ -73920,16 +75119,16 @@ var Fonts = class {
   }
   alias(name, files) {
     if (!safeFontName(name)) return;
-    (0, import_node_fs6.mkdirSync)(this.aliases, { recursive: true });
+    (0, import_node_fs9.mkdirSync)(this.aliases, { recursive: true });
     const { file, text } = fontspecAlias(name, files);
-    (0, import_node_fs6.writeFileSync)((0, import_node_path5.join)(this.aliases, file), text);
+    (0, import_node_fs9.writeFileSync)((0, import_node_path7.join)(this.aliases, file), text);
     this.changed = true;
   }
 };
 
 // engine/src/system.ts
-var import_node_fs7 = require("node:fs");
-var import_node_path6 = require("node:path");
+var import_node_fs10 = require("node:fs");
+var import_node_path8 = require("node:path");
 var PACKAGES = {
   gs: ["ghostscript"],
   inkscape: ["inkscape"],
@@ -73979,9 +75178,9 @@ var SystemPrograms = class {
     this.pending = pending;
     this.log = log3;
     this.warn = warn;
-    const release = (0, import_node_fs7.existsSync)("/etc/os-release") ? (0, import_node_fs7.readFileSync)("/etc/os-release", "utf8") : null;
-    this.dir = (0, import_node_path6.join)(root, osIdentity(release));
-    (0, import_node_fs7.mkdirSync)(pending, { recursive: true });
+    const release = (0, import_node_fs10.existsSync)("/etc/os-release") ? (0, import_node_fs10.readFileSync)("/etc/os-release", "utf8") : null;
+    this.dir = (0, import_node_path8.join)(root, osIdentity(release));
+    (0, import_node_fs10.mkdirSync)(pending, { recursive: true });
   }
   pending;
   log;
@@ -74001,18 +75200,18 @@ var SystemPrograms = class {
         "/lib/aarch64-linux-gnu",
         "/usr/lib/aarch64-linux-gnu"
       ];
-      if (dirs.some((d) => (0, import_node_fs7.existsSync)((0, import_node_path6.join)(d, name)))) return true;
+      if (dirs.some((d) => (0, import_node_fs10.existsSync)((0, import_node_path8.join)(d, name)))) return true;
       return libraryListed((await run("ldconfig", ["-p"])).output, name);
     }
     return (await run(name, ["--version"], { timeoutMs: 2e4 })).code === 0;
   }
   manifestPath(dir = this.dir) {
-    return (0, import_node_path6.join)(dir, "manifest.json");
+    return (0, import_node_path8.join)(dir, "manifest.json");
   }
   manifest(dir = this.dir) {
     try {
       const m = JSON.parse(
-        (0, import_node_fs7.readFileSync)(this.manifestPath(dir), "utf8")
+        (0, import_node_fs10.readFileSync)(this.manifestPath(dir), "utf8")
       );
       return {
         packages: Array.isArray(m.packages) ? m.packages.filter((p) => typeof p === "string") : []
@@ -74028,11 +75227,11 @@ var SystemPrograms = class {
   }
   /** Unpacks every allowed snapshot, leaving files that already exist alone. */
   async restore() {
-    if (!(0, import_node_fs7.existsSync)(this.dir)) return false;
-    const tars = (0, import_node_fs7.readdirSync)(this.dir).filter((f) => /^\d+\.tar$/.test(f));
+    if (!(0, import_node_fs10.existsSync)(this.dir)) return false;
+    const tars = (0, import_node_fs10.readdirSync)(this.dir).filter((f) => /^\d+\.tar$/.test(f));
     let restored = false;
     for (const f of tars) {
-      const tar = (0, import_node_path6.join)(this.dir, f);
+      const tar = (0, import_node_path8.join)(this.dir, f);
       const listing = await run("tar", ["-tf", tar]);
       if (listing.code !== 0 || !snapshotListingAllowed(listing.output)) {
         this.warn(
@@ -74077,8 +75276,8 @@ var SystemPrograms = class {
   /** Installs packages with apt and saves what they added as a snapshot. */
   async install(pkgs, commands) {
     const deadline = Date.now() + INSTALL_LIMIT_MS;
-    const marker2 = (0, import_node_path6.join)(this.pending, "marker");
-    (0, import_node_fs7.writeFileSync)(marker2, "");
+    const marker2 = (0, import_node_path8.join)(this.pending, "marker");
+    (0, import_node_fs10.writeFileSync)(marker2, "");
     const files = /* @__PURE__ */ new Set();
     const add = (output2) => {
       for (const f of output2.split("\n"))
@@ -74094,8 +75293,8 @@ var SystemPrograms = class {
         (await run("ldconfig", ["-p"])).output
       )?.[1];
       if (glut) {
-        const link = (0, import_node_path6.join)((0, import_node_path6.dirname)(glut), "libglut.so.3");
-        await this.root("ln", ["-sf", (0, import_node_path6.basename)(glut), link]);
+        const link = (0, import_node_path8.join)((0, import_node_path8.dirname)(glut), "libglut.so.3");
+        await this.root("ln", ["-sf", (0, import_node_path8.basename)(glut), link]);
         await this.root("ldconfig", []);
         add(link);
       }
@@ -74113,7 +75312,7 @@ var SystemPrograms = class {
     ];
     add(
       (await this.root("find", [
-        ...places.filter(import_node_fs7.existsSync),
+        ...places.filter(import_node_fs10.existsSync),
         "-xdev",
         "-cnewer",
         marker2,
@@ -74133,9 +75332,9 @@ var SystemPrograms = class {
       return;
     }
     const n = Date.now();
-    const listFile = (0, import_node_path6.join)(this.pending, `${n}.list`);
-    (0, import_node_fs7.writeFileSync)(listFile, [...files].join("\n") + "\n");
-    const tar = (0, import_node_path6.join)(this.pending, `${n}.tar`);
+    const listFile = (0, import_node_path8.join)(this.pending, `${n}.list`);
+    (0, import_node_fs10.writeFileSync)(listFile, [...files].join("\n") + "\n");
+    const tar = (0, import_node_path8.join)(this.pending, `${n}.tar`);
     const r = await this.root("tar", [
       "-cf",
       tar,
@@ -74143,7 +75342,7 @@ var SystemPrograms = class {
       "-T",
       listFile
     ]);
-    if (!(0, import_node_fs7.existsSync)(tar)) {
+    if (!(0, import_node_fs10.existsSync)(tar)) {
       this.warn(
         `Could not save a snapshot of ${pkgs.join(", ")}: ${r.output.slice(-200)}`
       );
@@ -74152,7 +75351,7 @@ var SystemPrograms = class {
     await this.root("chmod", ["a+r", tar]);
     const m = this.manifest(this.pending);
     m.packages = [.../* @__PURE__ */ new Set([...m.packages, ...pkgs])];
-    (0, import_node_fs7.writeFileSync)(this.manifestPath(this.pending), JSON.stringify(m));
+    (0, import_node_fs10.writeFileSync)(this.manifestPath(this.pending), JSON.stringify(m));
     this.snapshots++;
   }
   async packageFor(program) {
@@ -74203,12 +75402,12 @@ var SystemPrograms = class {
   /** Moves new snapshots into the cached TeX Live, once it is in place. */
   commit() {
     if (this.snapshots === 0) return;
-    (0, import_node_fs7.mkdirSync)(this.dir, { recursive: true });
+    (0, import_node_fs10.mkdirSync)(this.dir, { recursive: true });
     const kept = this.manifest();
     const made = this.manifest(this.pending);
-    for (const f of (0, import_node_fs7.readdirSync)(this.pending).filter((x) => x.endsWith(".tar")))
-      (0, import_node_fs7.copyFileSync)((0, import_node_path6.join)(this.pending, f), (0, import_node_path6.join)(this.dir, f));
-    (0, import_node_fs7.writeFileSync)(
+    for (const f of (0, import_node_fs10.readdirSync)(this.pending).filter((x) => x.endsWith(".tar")))
+      (0, import_node_fs10.copyFileSync)((0, import_node_path8.join)(this.pending, f), (0, import_node_path8.join)(this.dir, f));
+    (0, import_node_fs10.writeFileSync)(
       this.manifestPath(),
       JSON.stringify({
         packages: [.../* @__PURE__ */ new Set([...kept.packages, ...made.packages])]
@@ -74233,7 +75432,7 @@ async function completeDependencies(tl, seed, log3) {
       if (scanned.has(name)) continue;
       scanned.add(name);
       for (const file of tl.sourceFiles(name, /\.(sty|cls|def|code\.tex)$/)) {
-        for (const req of filesLoadedBy((0, import_node_fs8.readFileSync)(file, "latin1"))) {
+        for (const req of filesLoadedBy((0, import_node_fs11.readFileSync)(file, "latin1"))) {
           const owner = index.get(req) ?? (req.startsWith("tikzlibrary") ? index.get(req.replace(/^tikzlibrary/, "pgflibrary")) : void 0);
           if (owner && !tl.installedPackages().has(owner)) wanted.add(owner);
         }
@@ -74355,75 +75554,13 @@ function makeRecovery(ctx) {
   return { recovery, record: record2 };
 }
 
-// engine/src/state.ts
-var import_node_fs9 = require("node:fs");
-var import_node_os4 = require("node:os");
-var import_node_path7 = require("node:path");
-var STATE_VERSION = 1;
-function enginePaths(env2) {
-  const work = (0, import_node_path7.join)(env2["RUNNER_TEMP"] || (0, import_node_os4.tmpdir)(), "ofree");
-  return {
-    work,
-    repo: (0, import_node_path7.join)(work, "repo"),
-    texdir: env2["OFREE_TEXDIR"] || (0, import_node_path7.join)((0, import_node_os4.homedir)(), ".ofree", "texlive"),
-    state: (0, import_node_path7.join)(work, "state.json")
-  };
-}
-var projectDir = (paths, project) => project === "" ? paths.repo : (0, import_node_path7.join)(paths.repo, ...project.split("/"));
-function newState(inputs, startedAt) {
-  return {
-    v: STATE_VERSION,
-    inputs,
-    started_at: startedAt.toISOString().replace(/\.\d{3}Z$/, "Z"),
-    settings: {
-      main: null,
-      compiler: null,
-      bibliography: null,
-      texlive: null,
-      stopOnFirstError: false,
-      shellEscape: "off"
-    },
-    up_to_date: false,
-    plan: null,
-    texlive: {
-      year: null,
-      requested: "latest",
-      updated: false,
-      cache: null,
-      installed: [],
-      fonts: []
-    },
-    documents: [],
-    needs: { shell_escape: [], latexmkrc: false, runner: null },
-    failure: null,
-    timings: {}
-  };
-}
-function writeState(paths, state3) {
-  (0, import_node_fs9.mkdirSync)(paths.work, { recursive: true });
-  const tmp = `${paths.state}.tmp`;
-  (0, import_node_fs9.writeFileSync)(tmp, JSON.stringify(state3));
-  (0, import_node_fs9.renameSync)(tmp, paths.state);
-}
-function readState(paths) {
-  if (!(0, import_node_fs9.existsSync)(paths.state)) return null;
-  const value = JSON.parse((0, import_node_fs9.readFileSync)(paths.state, "utf8"));
-  if (value === null || typeof value !== "object" || value.v !== STATE_VERSION)
-    throw new Error("state.json has an unknown shape");
-  return value;
-}
-function fail(state3, failure) {
-  state3.failure ??= failure;
-}
-var shouldBuild = (state3) => state3.failure === null && !state3.up_to_date && state3.plan !== null;
-
 // engine/src/stages/texlive.ts
-var import_node_fs11 = require("node:fs");
-var import_node_path9 = require("node:path");
+var import_node_fs13 = require("node:fs");
+var import_node_path10 = require("node:path");
 
 // engine/src/tl/texlive.ts
-var import_node_fs10 = require("node:fs");
-var import_node_path8 = require("node:path");
+var import_node_fs12 = require("node:fs");
+var import_node_path9 = require("node:path");
 function texliveArch() {
   if (process.platform === "linux")
     return process.arch === "arm64" ? "aarch64-linux" : "x86_64-linux";
@@ -74439,8 +75576,8 @@ var TexLive = class {
     this.arch = arch2;
     this.work = work;
     this.year = year;
-    this.bin = (0, import_node_path8.join)(texdir, "bin", arch2);
-    this.repo = (0, import_node_path8.join)(work, "repo-tlnet");
+    this.bin = (0, import_node_path9.join)(texdir, "bin", arch2);
+    this.repo = (0, import_node_path9.join)(work, "repo-tlnet");
     this.loadManifest();
   }
   texdir;
@@ -74476,7 +75613,7 @@ var TexLive = class {
   repo;
   /** The health check after a restore: tlmgr is there and the manifest lists packages. */
   get present() {
-    return (0, import_node_fs10.existsSync)((0, import_node_path8.join)(this.bin, "tlmgr")) && this.installed.size > 0;
+    return (0, import_node_fs12.existsSync)((0, import_node_path9.join)(this.bin, "tlmgr")) && this.installed.size > 0;
   }
   get mirror() {
     return this.tlnet;
@@ -74487,7 +75624,7 @@ var TexLive = class {
   /** Absolute paths of a package's installed run files with the given extensions. */
   sourceFiles(pkg, extensions) {
     const files = this.db?.packages.get(pkg)?.runfiles ?? [];
-    return files.filter((f) => extensions.test(f)).map((f) => (0, import_node_path8.join)(this.texdir, f)).filter((f) => (0, import_node_fs10.existsSync)(f));
+    return files.filter((f) => extensions.test(f)).map((f) => (0, import_node_path9.join)(this.texdir, f)).filter((f) => (0, import_node_fs12.existsSync)(f));
   }
   /** The environment every TeX Live program runs with. */
   env() {
@@ -74496,12 +75633,12 @@ var TexLive = class {
       texdir: this.texdir,
       extraTexInputs: this.extraTexInputs,
       extraFontDirs: this.extraFontDirs,
-      fontconfigFile: (0, import_node_fs10.existsSync)(this.fontconfigFile()) ? this.fontconfigFile() : null,
+      fontconfigFile: (0, import_node_fs12.existsSync)(this.fontconfigFile()) ? this.fontconfigFile() : null,
       sourceDateEpoch: this.sourceDateEpoch
     });
   }
   fontconfigFile() {
-    return (0, import_node_path8.join)(this.texdir, ".ofree", "fonts.conf");
+    return (0, import_node_path9.join)(this.texdir, ".ofree", "fonts.conf");
   }
   /**
    * XeTeX finds fonts by name through fontconfig, which does not know TeX
@@ -74509,13 +75646,13 @@ var TexLive = class {
    * system fonts still work) and keep fontconfig's cache inside the cached tree.
    */
   async ensureFontconfig() {
-    const cacheDir = (0, import_node_path8.join)(this.texdir, ".ofree", "fontconfig");
+    const cacheDir = (0, import_node_path9.join)(this.texdir, ".ofree", "fontconfig");
     const dirs = ["opentype", "truetype"].map(
-      (d) => (0, import_node_path8.join)(this.texdir, "texmf-dist", "fonts", d)
+      (d) => (0, import_node_path9.join)(this.texdir, "texmf-dist", "fonts", d)
     );
-    (0, import_node_fs10.mkdirSync)(cacheDir, { recursive: true });
+    (0, import_node_fs12.mkdirSync)(cacheDir, { recursive: true });
     const xml = (s) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-    (0, import_node_fs10.writeFileSync)(
+    (0, import_node_fs12.writeFileSync)(
       this.fontconfigFile(),
       [
         `<?xml version="1.0"?>`,
@@ -74530,22 +75667,22 @@ var TexLive = class {
         ``
       ].join("\n")
     );
-    if (this.changed || (0, import_node_fs10.readdirSync)(cacheDir).length === 0) {
+    if (this.changed || (0, import_node_fs12.readdirSync)(cacheDir).length === 0) {
       await run(
         "fc-cache",
-        dirs.filter((d) => (0, import_node_fs10.existsSync)(d)),
+        dirs.filter((d) => (0, import_node_fs12.existsSync)(d)),
         { env: this.env() }
       );
     }
   }
   manifestPath() {
-    return (0, import_node_path8.join)(this.texdir, ".ofree", "manifest.json");
+    return (0, import_node_path9.join)(this.texdir, ".ofree", "manifest.json");
   }
   loadManifest() {
-    if (!(0, import_node_fs10.existsSync)(this.manifestPath())) return;
+    if (!(0, import_node_fs12.existsSync)(this.manifestPath())) return;
     try {
       const m = JSON.parse(
-        (0, import_node_fs10.readFileSync)(this.manifestPath(), "utf8")
+        (0, import_node_fs12.readFileSync)(this.manifestPath(), "utf8")
       );
       if (typeof m.release === "number" && Array.isArray(m.packages)) {
         this.release = m.release;
@@ -74557,12 +75694,12 @@ var TexLive = class {
     }
   }
   saveManifest() {
-    (0, import_node_fs10.mkdirSync)((0, import_node_path8.join)(this.texdir, ".ofree"), { recursive: true });
+    (0, import_node_fs12.mkdirSync)((0, import_node_path9.join)(this.texdir, ".ofree"), { recursive: true });
     const m = {
       release: this.release,
       packages: [...this.installed].sort()
     };
-    (0, import_node_fs10.writeFileSync)(this.manifestPath(), JSON.stringify(m, null, 1));
+    (0, import_node_fs12.writeFileSync)(this.manifestPath(), JSON.stringify(m, null, 1));
   }
   /**
    * The package database and file index, fetched once per run. Each mirror's database must
@@ -74587,8 +75724,8 @@ var TexLive = class {
     const good = [];
     let n = 0;
     const read = async (tlnet) => {
-      const dir = (0, import_node_path8.join)(this.work, "tlpdb", String(n++));
-      (0, import_node_fs10.mkdirSync)(dir, { recursive: true });
+      const dir = (0, import_node_path9.join)(this.work, "tlpdb", String(n++));
+      (0, import_node_fs12.mkdirSync)(dir, { recursive: true });
       const [xz, sum, asc] = await Promise.all(
         [
           "texlive.tlpdb.xz",
@@ -74598,15 +75735,15 @@ var TexLive = class {
       );
       if (!xz || !sum || !asc)
         throw new NetworkError2(`${tlnet}: incomplete package database`);
-      (0, import_node_fs10.writeFileSync)((0, import_node_path8.join)(dir, "texlive.tlpdb.xz"), xz);
-      (0, import_node_fs10.writeFileSync)((0, import_node_path8.join)(dir, "texlive.tlpdb.sha512"), sum);
-      (0, import_node_fs10.writeFileSync)((0, import_node_path8.join)(dir, "texlive.tlpdb.sha512.asc"), asc);
-      const unxz = await run("xz", ["-dkf", (0, import_node_path8.join)(dir, "texlive.tlpdb.xz")]);
+      (0, import_node_fs12.writeFileSync)((0, import_node_path9.join)(dir, "texlive.tlpdb.xz"), xz);
+      (0, import_node_fs12.writeFileSync)((0, import_node_path9.join)(dir, "texlive.tlpdb.sha512"), sum);
+      (0, import_node_fs12.writeFileSync)((0, import_node_path9.join)(dir, "texlive.tlpdb.sha512.asc"), asc);
+      const unxz = await run("xz", ["-dkf", (0, import_node_path9.join)(dir, "texlive.tlpdb.xz")]);
       if (unxz.code !== 0)
         throw new Error(
           `Could not decompress the package database: ${unxz.output}`
         );
-      const raw = (0, import_node_fs10.readFileSync)((0, import_node_path8.join)(dir, "texlive.tlpdb"));
+      const raw = (0, import_node_fs12.readFileSync)((0, import_node_path9.join)(dir, "texlive.tlpdb"));
       const sha = sha512(raw);
       if (sha !== sum.toString("utf8").trim().split(/\s+/)[0])
         throw new Error(`${tlnet}: checksum mismatch`);
@@ -74657,15 +75794,15 @@ var TexLive = class {
     this.log(
       `Package database: ${best.tlnet} (revision ${best.revision}, checksum confirmed by ${checksumVotes([...sums, ...good.map((g) => [g.tlnet, g.sha])]).get(best.sha)?.size ?? 0} hosts; compared ${good.map((g) => g.revision).join(", ")}) in ${seconds(t0)} s`
     );
-    const tlpkg = (0, import_node_path8.join)(this.repo, "tlpkg");
-    (0, import_node_fs10.mkdirSync)(tlpkg, { recursive: true });
+    const tlpkg = (0, import_node_path9.join)(this.repo, "tlpkg");
+    (0, import_node_fs12.mkdirSync)(tlpkg, { recursive: true });
     for (const f of [
       "texlive.tlpdb",
       "texlive.tlpdb.xz",
       "texlive.tlpdb.sha512",
       "texlive.tlpdb.sha512.asc"
     ]) {
-      (0, import_node_fs10.writeFileSync)((0, import_node_path8.join)(tlpkg, f), (0, import_node_fs10.readFileSync)((0, import_node_path8.join)(best.dir, f)));
+      (0, import_node_fs12.writeFileSync)((0, import_node_path9.join)(tlpkg, f), (0, import_node_fs12.readFileSync)((0, import_node_path9.join)(best.dir, f)));
     }
     this.tlnet = best.tlnet;
     this.db = parseTlpdb(best.raw.toString("utf8"));
@@ -74677,8 +75814,8 @@ var TexLive = class {
     const items = [];
     for (const name of names) {
       const pkg = db.packages.get(name);
-      const dest = (0, import_node_path8.join)(this.repo, "archive", `${name}.tar.xz`);
-      if (!pkg || (0, import_node_fs10.existsSync)(dest)) continue;
+      const dest = (0, import_node_path9.join)(this.repo, "archive", `${name}.tar.xz`);
+      if (!pkg || (0, import_node_fs12.existsSync)(dest)) continue;
       items.push({
         url: `${this.tlnet}/archive/${name}.tar.xz`,
         dest,
@@ -74725,16 +75862,16 @@ var TexLive = class {
   updateInstalled() {
     return this.mutex.lock(async () => {
       const { db } = await this.database();
-      const localDb = (0, import_node_path8.join)(this.texdir, "tlpkg", "texlive.tlpdb");
-      if (!(0, import_node_fs10.existsSync)(localDb)) return [];
-      const local = parseTlpdb((0, import_node_fs10.readFileSync)(localDb, "utf8"));
+      const localDb = (0, import_node_path9.join)(this.texdir, "tlpkg", "texlive.tlpdb");
+      if (!(0, import_node_fs12.existsSync)(localDb)) return [];
+      const local = parseTlpdb((0, import_node_fs12.readFileSync)(localDb, "utf8"));
       const outdated = [...this.installed].filter(
         (n) => !n.startsWith("texlive.infra") && (db.packages.get(n)?.revision ?? 0) > (local.packages.get(n)?.revision ?? Infinity)
       );
       if (outdated.length === 0) return [];
       await this.prefetch(outdated);
       const r = await run(
-        (0, import_node_path8.join)(this.bin, "tlmgr"),
+        (0, import_node_path9.join)(this.bin, "tlmgr"),
         ["--repository", this.repo, "update", ...outdated],
         {
           env: this.env()
@@ -74753,8 +75890,8 @@ ${tail(r.output)}`
   }
   /** Sets the current installation aside so a fresh one can be installed. */
   discard() {
-    if ((0, import_node_fs10.existsSync)(this.texdir))
-      (0, import_node_fs10.renameSync)(this.texdir, `${this.texdir}.old-${Date.now()}`);
+    if ((0, import_node_fs12.existsSync)(this.texdir))
+      (0, import_node_fs12.renameSync)(this.texdir, `${this.texdir}.old-${Date.now()}`);
     this.installed = /* @__PURE__ */ new Set();
     this.release = 0;
   }
@@ -74778,9 +75915,9 @@ ${tail(output2, 15)}`
       this.prefetch(/* @__PURE__ */ new Set([...basic, ...wanted])),
       this.fetchInstaller()
     ]);
-    const profile = (0, import_node_path8.join)(this.work, "texlive.profile");
+    const profile = (0, import_node_path9.join)(this.work, "texlive.profile");
     const t = this.texdir;
-    (0, import_node_fs10.writeFileSync)(
+    (0, import_node_fs12.writeFileSync)(
       profile,
       [
         "selected_scheme scheme-basic",
@@ -74808,7 +75945,7 @@ ${tail(output2, 15)}`
     const installTl = (extra) => run(
       "perl",
       [
-        (0, import_node_path8.join)(this.work, "installer", "install-tl"),
+        (0, import_node_path9.join)(this.work, "installer", "install-tl"),
         "-no-gui",
         "-profile",
         profile,
@@ -74832,11 +75969,11 @@ ${tail(r.output)}`);
     this.saveManifest();
   }
   async fetchInstaller() {
-    const dir = (0, import_node_path8.join)(this.work, "installer");
-    if ((0, import_node_fs10.existsSync)((0, import_node_path8.join)(dir, "install-tl"))) return;
-    (0, import_node_fs10.mkdirSync)(dir, { recursive: true });
-    const tgz = (0, import_node_path8.join)(this.work, "install-tl-unx.tar.gz");
-    (0, import_node_fs10.writeFileSync)(tgz, await fetchBytes(`${this.tlnet}/install-tl-unx.tar.gz`));
+    const dir = (0, import_node_path9.join)(this.work, "installer");
+    if ((0, import_node_fs12.existsSync)((0, import_node_path9.join)(dir, "install-tl"))) return;
+    (0, import_node_fs12.mkdirSync)(dir, { recursive: true });
+    const tgz = (0, import_node_path9.join)(this.work, "install-tl-unx.tar.gz");
+    (0, import_node_fs12.writeFileSync)(tgz, await fetchBytes(`${this.tlnet}/install-tl-unx.tar.gz`));
     const r = await run("tar", [
       "-xzf",
       tgz,
@@ -74852,7 +75989,7 @@ ${tail(r.output)}`);
   async tlmgrInstall(names) {
     if (names.length === 0) return;
     await this.prefetch(names);
-    const tlmgr = (0, import_node_path8.join)(this.bin, "tlmgr");
+    const tlmgr = (0, import_node_path9.join)(this.bin, "tlmgr");
     const install = (extra = []) => run(tlmgr, [...extra, "--repository", this.repo, "install", ...names], {
       env: this.env()
     });
@@ -74903,7 +76040,7 @@ ${tail(r.output)}`
   async ensureFormats(engines) {
     const wanted = new Set(engines);
     return this.mutex.lock(async () => {
-      const kanjix = (0, import_node_path8.join)(
+      const kanjix = (0, import_node_path9.join)(
         this.texdir,
         "texmf-var",
         "fonts",
@@ -74912,14 +76049,14 @@ ${tail(r.output)}`
         "updmap",
         "kanjix.map"
       );
-      const map = (0, import_node_fs10.existsSync)(kanjix) ? (0, import_node_fs10.readFileSync)(kanjix, "utf8") : "";
+      const map = (0, import_node_fs12.existsSync)(kanjix) ? (0, import_node_fs12.readFileSync)(kanjix, "utf8") : "";
       for (const engine of wanted) {
         const base = engine === "platex" ? "rml" : engine === "uplatex" ? "uprml-h" : void 0;
         if (base && !new RegExp(`^${base}\\s`, "m").test(map))
           this.mapsDirty = true;
       }
       if (this.mapsDirty) {
-        const r = await run((0, import_node_path8.join)(this.bin, "updmap-sys"), [], {
+        const r = await run((0, import_node_path9.join)(this.bin, "updmap-sys"), [], {
           env: this.env()
         });
         if (r.code !== 0) this.log(`updmap-sys failed:
@@ -74927,14 +76064,14 @@ ${tail(r.output, 15)}`);
         this.mapsDirty = false;
         this.changed = true;
       }
-      const web2c = (0, import_node_path8.join)(this.texdir, "texmf-var", "web2c");
+      const web2c = (0, import_node_path9.join)(this.texdir, "texmf-var", "web2c");
       for (const engine of wanted) {
-        const exists2 = (0, import_node_fs10.existsSync)(web2c) && (0, import_node_fs10.readdirSync)(web2c).some(
-          (d) => (0, import_node_fs10.existsSync)((0, import_node_path8.join)(web2c, d, `${engine}.fmt`))
+        const exists2 = (0, import_node_fs12.existsSync)(web2c) && (0, import_node_fs12.readdirSync)(web2c).some(
+          (d) => (0, import_node_fs12.existsSync)((0, import_node_path9.join)(web2c, d, `${engine}.fmt`))
         );
         if (exists2 && !this.formatsDirty) continue;
         const r = await run(
-          (0, import_node_path8.join)(this.bin, "fmtutil-sys"),
+          (0, import_node_path9.join)(this.bin, "fmtutil-sys"),
           ["--byfmt", engine],
           { env: this.env() }
         );
@@ -74961,17 +76098,17 @@ function openTexLive(paths, state3, log3, warn = log3) {
   tl.log = log3;
   tl.sourceDateEpoch = state3.plan?.commit_time ?? null;
   const system = new SystemPrograms(
-    (0, import_node_path9.join)(paths.texdir, ".ofree", "system"),
-    (0, import_node_path9.join)(paths.work, "system"),
+    (0, import_node_path10.join)(paths.texdir, ".ofree", "system"),
+    (0, import_node_path10.join)(paths.work, "system"),
     log3,
     warn
   );
   const fonts = new Fonts(
     paths.texdir,
-    (0, import_node_path9.join)(paths.work, "repository-fonts"),
+    (0, import_node_path10.join)(paths.work, "repository-fonts"),
     () => tl.env(),
     log3,
-    (0, import_node_path9.join)(paths.work, "fonts"),
+    (0, import_node_path10.join)(paths.work, "fonts"),
     async (program) => {
       await system.ensure([program]);
       system.commit();
@@ -74979,8 +76116,8 @@ function openTexLive(paths, state3, log3, warn = log3) {
     }
   );
   tl.extraFontDirs = [fonts.repositoryDir];
-  const overrides = (0, import_node_path9.join)(paths.work, "texinputs");
-  if ((0, import_node_fs11.existsSync)(overrides)) tl.extraTexInputs = [overrides];
+  const overrides = (0, import_node_path10.join)(paths.work, "texinputs");
+  if ((0, import_node_fs13.existsSync)(overrides)) tl.extraTexInputs = [overrides];
   return { tl, fonts, system };
 }
 function installFailure(err) {
@@ -75023,7 +76160,7 @@ async function texliveStage(ctx, state3) {
     ctx.warn(
       `The cached TeX Live ${restored.key} is incomplete; installing it again`
     );
-    (0, import_node_fs11.rmSync)(ctx.paths.texdir, { recursive: true, force: true });
+    (0, import_node_fs13.rmSync)(ctx.paths.texdir, { recursive: true, force: true });
     cache.result = "corrupt";
     cache.corrupt_key = restored.key;
     ({ tl, fonts, system } = openTexLive(ctx.paths, state3, ctx.log, ctx.warn));
@@ -75065,7 +76202,7 @@ async function texliveStage(ctx, state3) {
     const named = [...new Set(docs.flatMap((d) => Object.keys(d.fonts)))];
     const outcomes = await fonts.provide(named);
     if (docs.some((d) => d.ctexWindows)) {
-      const ctex = await fonts.ctexWindows((0, import_node_path9.join)(ctx.paths.work, "texinputs"));
+      const ctex = await fonts.ctexWindows((0, import_node_path10.join)(ctx.paths.work, "texinputs"));
       if (ctex) outcomes.push(ctex);
     }
     for (const f of outcomes) {
@@ -75146,28 +76283,28 @@ async function compileStage(ctx, state3) {
     fontOutcomes: [],
     log: ctx.log
   });
-  (0, import_node_fs12.mkdirSync)(ctx.paths.work, { recursive: true });
-  const extraRc = (0, import_node_path10.join)(ctx.paths.work, "ofree.latexmkrc");
-  (0, import_node_fs12.writeFileSync)(extraRc, EXTRA_LATEXMKRC);
+  (0, import_node_fs14.mkdirSync)(ctx.paths.work, { recursive: true });
+  const extraRc = (0, import_node_path11.join)(ctx.paths.work, "ofree.latexmkrc");
+  (0, import_node_fs14.writeFileSync)(extraRc, EXTRA_LATEXMKRC);
   const workspace = projectDir(ctx.paths, state3.inputs.project);
-  const stubDir = (0, import_node_path10.join)(ctx.paths.work, "stubs");
-  const guardPath = (0, import_node_path10.join)(ctx.paths.work, "ofree-guard.lua");
-  (0, import_node_fs12.writeFileSync)(
+  const stubDir = (0, import_node_path11.join)(ctx.paths.work, "stubs");
+  const guardPath = (0, import_node_path11.join)(ctx.paths.work, "ofree-guard.lua");
+  (0, import_node_fs14.writeFileSync)(
     guardPath,
     luaGuard({
       read: [
         workspace,
         ctx.paths.texdir,
         stubDir,
-        (0, import_node_path10.join)(ctx.paths.work, "texinputs"),
-        (0, import_node_path10.join)(ctx.paths.work, "repository-fonts"),
+        (0, import_node_path11.join)(ctx.paths.work, "texinputs"),
+        (0, import_node_path11.join)(ctx.paths.work, "repository-fonts"),
         ...SYSTEM_FONT_DIRS
       ],
       // The project (a document writes its own outputs and temporaries) and TEXMFVAR
       // (tl/texlive.ts: luaotfload's font cache, which needs more of it than its own folder).
       // TEXMFVAR is on TeX's search path and saved with the tree, so cache.ts keeps only the
       // Lua caches there after every restore and before every save (pruneUserVar, ENG-14).
-      write: [workspace, (0, import_node_path10.join)(ctx.paths.texdir, "texmf-uservar")]
+      write: [workspace, (0, import_node_path11.join)(ctx.paths.texdir, "texmf-uservar")]
     })
   );
   const limit = ctx.documentTimeLimitMs ?? DOCUMENT_TIME_LIMIT_MS;
@@ -75268,7 +76405,7 @@ async function finishStage(ctx, state3) {
     }
   }
   state3.timings["finish"] = Math.round((performance.now() - t) / 100) / 10;
-  return { state: state3, failed: buildFailed(state3) };
+  return { state: state3, failed: buildFailed(state3) || importFailed(state3) };
 }
 function entriesToDelete(entries, o) {
   const ids = /* @__PURE__ */ new Set();
@@ -75312,22 +76449,22 @@ async function tidyCache(caches, ref, state3, log3) {
 }
 
 // engine/src/stages/prepare.ts
-var import_node_fs15 = require("node:fs");
-var import_node_path12 = require("node:path");
+var import_node_fs16 = require("node:fs");
+var import_node_path13 = require("node:path");
 
 // engine/src/disk-files.ts
-var import_node_fs13 = require("node:fs");
-var import_node_path11 = require("node:path");
+var import_node_fs15 = require("node:fs");
+var import_node_path12 = require("node:path");
 var MAX_TEXT_BYTES = 4 * 1024 * 1024;
 var MAX_FILES = 5e4;
 function diskFiles(root) {
   const files = [];
   const walk = (dir, rel) => {
-    for (const e of (0, import_node_fs13.readdirSync)(dir, { withFileTypes: true })) {
+    for (const e of (0, import_node_fs15.readdirSync)(dir, { withFileTypes: true })) {
       if (files.length >= MAX_FILES) return;
       if (e.name === ".git") continue;
       const path12 = rel ? `${rel}/${e.name}` : e.name;
-      if (e.isDirectory()) walk((0, import_node_path11.join)(dir, e.name), path12);
+      if (e.isDirectory()) walk((0, import_node_path12.join)(dir, e.name), path12);
       else if (e.isFile()) files.push(path12);
     }
   };
@@ -75344,122 +76481,12 @@ function diskFiles(root) {
     read: (path12) => {
       const p = inside(path12);
       if (p === null) return void 0;
-      const abs = (0, import_node_path11.join)(root, ...p.split("/"));
-      const stat2 = (0, import_node_fs13.lstatSync)(abs);
+      const abs = (0, import_node_path12.join)(root, ...p.split("/"));
+      const stat2 = (0, import_node_fs15.lstatSync)(abs);
       if (!stat2.isFile() || stat2.size > MAX_TEXT_BYTES) return void 0;
-      return (0, import_node_fs13.readFileSync)(abs, "utf8");
+      return (0, import_node_fs15.readFileSync)(abs, "utf8");
     }
   };
-}
-
-// engine/src/git.ts
-var import_node_fs14 = require("node:fs");
-function gitEnv(remote, token) {
-  const env2 = {
-    PATH: process.env["PATH"] ?? "/usr/bin:/bin",
-    HOME: process.env["HOME"] ?? "/tmp",
-    GIT_TERMINAL_PROMPT: "0",
-    GIT_LFS_SKIP_SMUDGE: "1",
-    GIT_CONFIG_NOSYSTEM: "1",
-    GIT_CONFIG_GLOBAL: "/dev/null"
-  };
-  if (token && remote.startsWith("https://")) {
-    const basic = Buffer.from(`x-access-token:${token}`).toString("base64");
-    const origin = new URL(remote).origin;
-    env2["GIT_CONFIG_COUNT"] = "1";
-    env2["GIT_CONFIG_KEY_0"] = `http.${origin}/.extraheader`;
-    env2["GIT_CONFIG_VALUE_0"] = `AUTHORIZATION: basic ${basic}`;
-  }
-  return env2;
-}
-var MISSING = /not our ref|couldn't find remote ref|no such remote ref|unadvertised object|bad object|did not receive expected object|invalid index-pack output/i;
-async function fetchSource(spec) {
-  const env2 = gitEnv(spec.remote, spec.token);
-  const git = (args, timeoutMs = 12e4) => run("git", ["-C", spec.dir, ...args], { env: env2, timeoutMs });
-  (0, import_node_fs14.rmSync)(spec.dir, { recursive: true, force: true });
-  (0, import_node_fs14.mkdirSync)(spec.dir, { recursive: true });
-  const steps = [
-    ["init", "-q"],
-    ["remote", "add", "origin", spec.remote],
-    ["config", "remote.origin.promisor", "true"],
-    ["config", "remote.origin.partialclonefilter", "blob:none"],
-    ["config", "core.symlinks", "false"]
-  ];
-  for (const step of steps) {
-    const r = await git(step);
-    if (r.code !== 0)
-      throw new Error(`git ${step[0]} failed: ${r.output.trim()}`);
-  }
-  const fetched = await git([
-    "fetch",
-    "-q",
-    "--no-tags",
-    "--depth=1",
-    "--filter=blob:none",
-    "origin",
-    spec.sha
-  ]);
-  if (fetched.code !== 0) {
-    const message = fetched.output.trim().split("\n").slice(-3).join(" ");
-    return MISSING.test(fetched.output) ? {
-      ok: false,
-      code: "source_missing",
-      message: `Commit ${spec.sha} cannot be fetched: ${message}`
-    } : {
-      ok: false,
-      code: "network",
-      message: `Fetching commit ${spec.sha} failed: ${message}`
-    };
-  }
-  if (spec.project !== "") {
-    const type = await git(["cat-file", "-t", `${spec.sha}:${spec.project}`]);
-    if (type.code !== 0 || type.output.trim() !== "tree")
-      return {
-        ok: false,
-        code: "invalid_input",
-        message: `${spec.project} is not a folder in commit ${spec.sha}`
-      };
-    const sparse = await git([
-      "sparse-checkout",
-      "set",
-      "--cone",
-      "--",
-      spec.project
-    ]);
-    if (sparse.code !== 0)
-      throw new Error(`git sparse-checkout failed: ${sparse.output.trim()}`);
-  }
-  const checkout = await git(["checkout", "-q", "--detach", spec.sha], 3e5);
-  if (checkout.code !== 0) {
-    const message = checkout.output.trim().split("\n").slice(-3).join(" ");
-    return {
-      ok: false,
-      code: "network",
-      message: `Checking out ${spec.project || "the repository"} failed: ${message}`
-    };
-  }
-  const time = await git(["show", "-s", "--format=%ct", spec.sha]);
-  const commitTime = Number(time.output.trim());
-  if (time.code !== 0 || !Number.isSafeInteger(commitTime))
-    throw new Error(`git show failed: ${time.output.trim()}`);
-  return { ok: true, commitTime };
-}
-async function projectBlobs(dir, sha, project) {
-  const args = ["-C", dir, "ls-tree", "-r", "-z", "--full-tree", sha];
-  if (project !== "") args.push("--", project);
-  const r = await run("git", args, {
-    env: gitEnv("file:///", null),
-    timeoutMs: 6e4
-  });
-  if (r.code !== 0) throw new Error(`git ls-tree failed: ${r.output.trim()}`);
-  const prefix2 = project === "" ? "" : `${project}/`;
-  const out = [];
-  for (const entry of r.output.split("\0")) {
-    const m = /^\d+ blob ([0-9a-f]{40})\t(.+)$/s.exec(entry);
-    if (!m?.[1] || !m[2] || !m[2].startsWith(prefix2)) continue;
-    out.push({ path: m[2].slice(prefix2.length), sha: m[1] });
-  }
-  return out;
 }
 
 // engine/src/settings.ts
@@ -75565,10 +76592,14 @@ async function prepare(ctx, inputs) {
     fail(state3, { code: fetched.code, message: fetched.message });
     return done();
   }
+  if (inputs.mode === "import") {
+    await prepareImport({ paths: ctx.paths, log: ctx.log }, state3);
+    return done();
+  }
   const workspace = projectDir(ctx.paths, inputs.project);
   const read = (rel) => {
-    const abs = (0, import_node_path12.join)(workspace, rel);
-    return (0, import_node_fs15.existsSync)(abs) ? (0, import_node_fs15.readFileSync)(abs, "utf8") : null;
+    const abs = (0, import_node_path13.join)(workspace, rel);
+    return (0, import_node_fs16.existsSync)(abs) ? (0, import_node_fs16.readFileSync)(abs, "utf8") : null;
   };
   const settings = readSettings(read(SETTINGS_PATH), ctx.now.getUTCFullYear());
   if (!settings.ok) {
@@ -75585,9 +76616,9 @@ async function prepare(ctx, inputs) {
   for (const path12 of outputs) {
     const rel = normalize(path12);
     if (rel === null || rel === "." || rel.startsWith(".ofree/")) continue;
-    const abs = (0, import_node_path12.join)(workspace, ...rel.split("/"));
-    if ((0, import_node_fs15.existsSync)(abs)) {
-      (0, import_node_fs15.rmSync)(abs, { force: true });
+    const abs = (0, import_node_path13.join)(workspace, ...rel.split("/"));
+    if ((0, import_node_fs16.existsSync)(abs)) {
+      (0, import_node_fs16.rmSync)(abs, { force: true });
       removed.push(rel);
     }
   }
@@ -75657,197 +76688,11 @@ async function prepare(ctx, inputs) {
 }
 
 // engine/src/stages/publish.ts
-var import_node_fs16 = require("node:fs");
-var import_node_path14 = require("node:path");
-
-// engine/src/report.ts
-var import_node_crypto6 = require("node:crypto");
-function blobSha(bytes2) {
-  return (0, import_node_crypto6.createHash)("sha1").update(`blob ${bytes2.byteLength}\0`).update(bytes2).digest("hex");
-}
-var iso = (d) => d.toISOString().replace(/\.\d{3}Z$/, "Z");
-function topStatus(failed, documents) {
-  const mains = documents.filter((d) => d.main);
-  if (failed || mains.length === 0) return "failed";
-  return worstStatus(mains.map((d) => d.status));
-}
-function documentReport(d, f, previous) {
-  const before = previous?.documents.find((p) => p.root === d.root)?.pdf;
-  return {
-    root: d.root,
-    main: d.main,
-    // A PDF that is not committed (over the size limit) is no PDF for the reader.
-    status: f.pdf === null && d.status !== "failed" ? "failed" : d.status,
-    engine: d.engine,
-    engine_reason: d.engine_reason,
-    bibliography: d.bibliography,
-    attempts: d.attempts,
-    seconds: d.seconds,
-    pages: d.pages,
-    shell_escape: d.shell_escape,
-    installed: d.installed,
-    pdf: f.pdf && {
-      ...f.pdf,
-      changed: before?.path !== f.pdf.path || before.blob_sha !== f.pdf.blob_sha
-    },
-    synctex: f.synctex,
-    diagnosis: d.diagnosis,
-    log_tail: d.log_tail
-  };
-}
-function lastSuccess(r, previous) {
-  const mains = r.documents.filter((d) => d.main);
-  if (r.failure === null && mains.length > 0 && mains.every((d) => d.pdf !== null))
-    return {
-      build_id: r.build_id,
-      source_sha: r.source_sha,
-      finished_at: r.finished_at,
-      documents: r.documents.flatMap(
-        (d) => d.pdf ? [
-          {
-            root: d.root,
-            pdf: {
-              path: d.pdf.path,
-              blob_sha: d.pdf.blob_sha,
-              bytes: d.pdf.bytes
-            },
-            synctex: d.synctex
-          }
-        ] : []
-      )
-    };
-  return previous?.last_success ?? null;
-}
-function buildReport(input) {
-  const { state: state3, files, previous, run: run2 } = input;
-  if (files.length !== state3.documents.length)
-    throw new Error("one DocumentFiles per document");
-  const documents = state3.documents.map(
-    (d, i) => documentReport(d, files[i] ?? { pdf: null, synctex: null }, previous)
-  );
-  const cache = state3.texlive.cache;
-  const base = {
-    schema: SCHEMA_VERSION,
-    build_id: state3.inputs.build_id,
-    mode: state3.inputs.mode,
-    status: "failed",
-    project: state3.inputs.project,
-    source_sha: state3.inputs.source_sha,
-    inputs_hash: state3.plan?.inputs_hash ?? "",
-    started_at: state3.started_at,
-    finished_at: iso(input.finishedAt),
-    engine: {
-      version: run2.engineVersion,
-      workflow: run2.workflow,
-      runner: run2.runner,
-      run_id: run2.run_id,
-      run_attempt: run2.run_attempt
-    },
-    // 0: the build stopped before TeX Live was opened.
-    texlive: {
-      year: state3.texlive.year ?? 0,
-      requested: state3.texlive.requested,
-      updated: state3.texlive.updated
-    },
-    // `saved` is decided by finish, which runs after the commit: a report never claims it.
-    cache: {
-      result: cache?.result ?? "cold",
-      key: cache?.key ?? null,
-      restore_seconds: cache?.restore_seconds ?? null,
-      saved: false
-    },
-    timings: { ...state3.timings },
-    documents,
-    needs: {
-      shell_escape: state3.needs.shell_escape,
-      latexmkrc: state3.needs.latexmkrc,
-      runner: state3.needs.runner
-    },
-    failure: state3.failure
-  };
-  base.status = topStatus(state3.failure !== null, documents);
-  const report2 = {
-    ...base,
-    last_success: lastSuccess(base, previous)
-  };
-  const fitted = fit(report2);
-  const checked = validateBuildReport(JSON.parse(reportText(fitted)));
-  if (!checked.ok)
-    throw new Error(`The report does not validate: ${checked.message}`);
-  return fitted;
-}
-var reportText = (r) => `${JSON.stringify(r, null, 2)}
-`;
-var bytes = (r) => Buffer.byteLength(reportText(r));
-var CUTS = [
-  (d) => ({ ...d, log_tail: tail2(d.log_tail, 50) }),
-  (d) => ({ ...d, diagnosis: lists(d.diagnosis, 50) }),
-  (d) => ({ ...d, log_tail: tail2(d.log_tail, 0) }),
-  (d) => ({ ...d, diagnosis: lists(d.diagnosis, 10) }),
-  (d) => ({
-    ...d,
-    diagnosis: lists(d.diagnosis, 1),
-    installed: d.installed.slice(0, 50)
-  })
-];
-function tail2(text, lines) {
-  if (lines === 0) return "";
-  const all = text.split("\n");
-  return all.slice(-lines).map((l) => l.length > 200 ? `${l.slice(0, 200)}\u2026` : l).join("\n");
-}
-function lists(d, n) {
-  const clip = (s) => s !== void 0 && s.length > 500 ? `${s.slice(0, 500)}\u2026` : s;
-  return {
-    ...d,
-    errors: d.errors.slice(0, n).map((e) => ({
-      ...e,
-      message: clip(e.message) ?? "",
-      ...e.culprit !== void 0 ? { culprit: clip(e.culprit) } : {},
-      ...e.hint !== void 0 ? { hint: clip(e.hint) } : {},
-      lines: e.lines.slice(0, 20)
-    })),
-    references: d.references.slice(0, n).map((x) => ({
-      ...x,
-      lines: x.lines.slice(0, 20),
-      ...x.places ? { places: x.places.slice(0, 5) } : {}
-    })),
-    citations: d.citations.slice(0, n).map((x) => ({
-      ...x,
-      lines: x.lines.slice(0, 20),
-      ...x.places ? { places: x.places.slice(0, 5) } : {}
-    })),
-    glyphs: d.glyphs.slice(0, n),
-    warnings: d.warnings.slice(0, n).map((w) => clip(w) ?? "")
-  };
-}
-function fit(report2) {
-  let r = report2;
-  for (const cut of CUTS) {
-    if (bytes(r) <= REPORT_MAX_BYTES) return r;
-    r = { ...r, documents: r.documents.map(cut), truncated: true };
-  }
-  if (r.failure?.candidates && r.failure.candidates.length > 50)
-    r = {
-      ...r,
-      failure: { ...r.failure, candidates: r.failure.candidates.slice(0, 50) },
-      truncated: true
-    };
-  const ordered = [
-    ...r.documents.filter((d) => d.main),
-    ...r.documents.filter((d) => !d.main)
-  ];
-  let keep = ordered.length;
-  while (bytes(r) > REPORT_MAX_BYTES && keep > 1) {
-    keep = Math.ceil(keep / 2);
-    r = { ...r, documents: ordered.slice(0, keep), truncated: true };
-  }
-  if (bytes(r) > REPORT_MAX_BYTES)
-    throw new Error("The report cannot be made to fit in 256 KiB");
-  return r;
-}
+var import_node_fs17 = require("node:fs");
+var import_node_path15 = require("node:path");
 
 // engine/src/summary.ts
-var import_node_path13 = require("node:path");
+var import_node_path14 = require("node:path");
 var esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\|/g, "\\|");
 var code = (s) => {
   const one = s.replace(/\n/g, " ").replace(/\|/g, "\\|");
@@ -75870,9 +76715,9 @@ function describe(e) {
   if (!e.culprit) return message;
   return /^Undefined control sequence|Environment/.test(e.message) ? `${message}: ${code(e.culprit)}` : `${message}, near ${code(e.culprit)}`;
 }
-function repoPath(d, file, project) {
-  return import_node_path13.posix.normalize(
-    import_node_path13.posix.join(project || ".", import_node_path13.posix.dirname(d.root), file)
+function repoPath2(d, file, project) {
+  return import_node_path14.posix.normalize(
+    import_node_path14.posix.join(project || ".", import_node_path14.posix.dirname(d.root), file)
   );
 }
 function digestText(d, project) {
@@ -75881,7 +76726,7 @@ function digestText(d, project) {
   const head = d.status === "success" ? "built" : d.status === "errors" ? `PDF built through ${n} LaTeX error${n === 1 ? "" : "s"}` : "could not be built";
   const out = [`${d.root}: ${head}`];
   for (const e of g.errors.slice(0, 15)) {
-    const where2 = e.file ? `${repoPath(d, e.file, project)}:${e.lines.join(",")}` : e.source ? `(${e.source})` : "";
+    const where2 = e.file ? `${repoPath2(d, e.file, project)}:${e.lines.join(",")}` : e.source ? `(${e.source})` : "";
     out.push(`  \u2717 ${where2} ${describe(e)}`.trimEnd());
     if (e.hint) out.push(`      ${plain(e.hint)}`);
   }
@@ -75920,7 +76765,7 @@ function documentSection(d, project) {
       );
     g.errors.slice(0, 10).forEach((e, i) => {
       const where2 = e.file ? code(
-        `${repoPath(d, e.file, project)}${e.lines[0] ? `:${e.lines[0]}` : ""}`
+        `${repoPath2(d, e.file, project)}${e.lines[0] ? `:${e.lines[0]}` : ""}`
       ) : e.source ? `in ${code(e.source)}` : "";
       lines.push(
         `${i + 1}. ${where2}${where2 ? " \u2014 " : ""}**${esc(describe(e))}**`
@@ -76098,8 +76943,8 @@ function checkState(paths, state3) {
       const rel = typeof value === "string" ? safePath(value, ext2) : null;
       if (rel === null)
         return `documents[${i}].${field} is not a ${ext2} path inside the project`;
-      const job = import_node_path14.posix.basename(d.root, ".tex");
-      if (field === "pdf" && import_node_path14.posix.basename(rel, ".pdf") !== job)
+      const job = import_node_path15.posix.basename(d.root, ".tex");
+      if (field === "pdf" && import_node_path15.posix.basename(rel, ".pdf") !== job)
         return `documents[${i}].pdf is not named after ${d.root}`;
       if (field === "synctex" && rel !== (d.pdf ?? "").replace(/\.pdf$/, ".synctex.gz"))
         return `documents[${i}].synctex is not next to its PDF`;
@@ -76113,7 +76958,7 @@ function safePath(path12, ext2) {
   if (path12.length === 0 || path12.length > 1024 || path12.startsWith("/"))
     return null;
   if (/[\u0000-\u001f\u007f\\]/.test(path12)) return null;
-  const norm2 = import_node_path14.posix.normalize(path12);
+  const norm2 = import_node_path15.posix.normalize(path12);
   if (norm2 !== path12 || !norm2.endsWith(ext2)) return null;
   const parts = norm2.split("/");
   if (parts.some(
@@ -76124,22 +76969,22 @@ function safePath(path12, ext2) {
   return norm2;
 }
 function regularFileInside(folder, rel) {
-  const abs = (0, import_node_path14.join)(folder, ...rel.split("/"));
+  const abs = (0, import_node_path15.join)(folder, ...rel.split("/"));
   try {
-    if (!(0, import_node_fs16.lstatSync)(abs).isFile()) return false;
-    const real = (0, import_node_fs16.realpathSync)(abs);
-    const root = (0, import_node_fs16.realpathSync)(folder);
-    return real.startsWith(root + import_node_path14.sep);
+    if (!(0, import_node_fs17.lstatSync)(abs).isFile()) return false;
+    const real = (0, import_node_fs17.realpathSync)(abs);
+    const root = (0, import_node_fs17.realpathSync)(folder);
+    return real.startsWith(root + import_node_path15.sep);
   } catch {
     return false;
   }
 }
 var synctexPath = (pdf) => `.ofree/${pdf.replace(/\.pdf$/, "")}.synctex.gz`;
-var repoPath2 = (project, rel) => project === "" ? rel : `${project}/${rel}`;
+var repoPath3 = (project, rel) => project === "" ? rel : `${project}/${rel}`;
 function commitMessage(report2, version3) {
   const mains = report2.documents.filter((d) => d.main);
   const first = mains[0]?.pdf?.path ?? mains[0]?.root ?? "the project";
-  const what = repoPath2(report2.project, first);
+  const what = repoPath3(report2.project, first);
   const more = mains.length > 1 ? ` and ${mains.length - 1} more` : "";
   return [
     `ofree: build ${what}${more} (${report2.status})`,
@@ -76193,22 +77038,22 @@ async function publishStage(ctx, state3) {
     let pdf = null;
     let synctex = null;
     if (d.pdf !== null) {
-      const abs = (0, import_node_path14.join)(workspace, ...d.pdf.split("/"));
-      const size = (0, import_node_fs16.statSync)(abs).size;
+      const abs = (0, import_node_path15.join)(workspace, ...d.pdf.split("/"));
+      const size = (0, import_node_fs17.statSync)(abs).size;
       if (size > MAX_OUTPUT_BYTES) {
         const message = oversized(d, d.pdf, size);
         if (d.main) tooLargeMain.push(message);
       } else {
-        const bytes2 = (0, import_node_fs16.readFileSync)(abs);
+        const bytes2 = (0, import_node_fs17.readFileSync)(abs);
         pdf = { path: d.pdf, blob_sha: blobSha(bytes2), bytes: bytes2.length };
         blobs.push({
-          path: repoPath2(project, d.pdf),
+          path: repoPath3(project, d.pdf),
           sha: pdf.blob_sha,
           bytes: bytes2
         });
         if (d.synctex !== null) {
-          const sAbs = (0, import_node_path14.join)(workspace, ...d.synctex.split("/"));
-          const sSize = (0, import_node_fs16.statSync)(sAbs).size;
+          const sAbs = (0, import_node_path15.join)(workspace, ...d.synctex.split("/"));
+          const sSize = (0, import_node_fs17.statSync)(sAbs).size;
           if (sSize > MAX_OUTPUT_BYTES) {
             d.diagnosis = {
               ...d.diagnosis,
@@ -76218,11 +77063,11 @@ async function publishStage(ctx, state3) {
               ]
             };
           } else {
-            const s = (0, import_node_fs16.readFileSync)(sAbs);
+            const s = (0, import_node_fs17.readFileSync)(sAbs);
             const path12 = synctexPath(d.pdf);
             synctex = { path: path12, blob_sha: blobSha(s), bytes: s.length };
             blobs.push({
-              path: repoPath2(project, path12),
+              path: repoPath3(project, path12),
               sha: synctex.blob_sha,
               bytes: s
             });
@@ -76232,9 +77077,9 @@ async function publishStage(ctx, state3) {
     }
     files.push({ pdf, synctex });
     const logRel = d.root.replace(/\.tex$/, ".log");
-    const logAbs = (0, import_node_path14.join)(workspace, ...logRel.split("/"));
-    if (regularFileInside(workspace, logRel) && (0, import_node_fs16.statSync)(logAbs).size <= MAX_LOG_FILE)
-      logs.push({ name: `logs/${logRel}`, data: (0, import_node_fs16.readFileSync)(logAbs) });
+    const logAbs = (0, import_node_path15.join)(workspace, ...logRel.split("/"));
+    if (regularFileInside(workspace, logRel) && (0, import_node_fs17.statSync)(logAbs).size <= MAX_LOG_FILE)
+      logs.push({ name: `logs/${logRel}`, data: (0, import_node_fs17.readFileSync)(logAbs) });
   }
   if (tooLargeMain.length > 0)
     state3.failure ??= {
@@ -76295,7 +77140,7 @@ async function publishStage(ctx, state3) {
   return { state: state3, report: final, code: committed ? 0 : 1 };
 }
 async function commitOutputs(git, ref, project, blobs, makeReport, log3, version3) {
-  const reportPath = repoPath2(project, REPORT_PATH);
+  const reportPath = repoPath3(project, REPORT_PATH);
   const created = /* @__PURE__ */ new Set();
   for (let attempt2 = 1; attempt2 <= PUBLISH_ATTEMPTS; attempt2++) {
     const head = await git.getRef(ref);
@@ -76314,8 +77159,8 @@ async function commitOutputs(git, ref, project, blobs, makeReport, log3, version
     }
     const committedPaths = new Set(
       report2.documents.flatMap((d) => [
-        ...d.pdf ? [repoPath2(project, d.pdf.path)] : [],
-        ...d.synctex ? [repoPath2(project, d.synctex.path)] : []
+        ...d.pdf ? [repoPath3(project, d.pdf.path)] : [],
+        ...d.synctex ? [repoPath3(project, d.synctex.path)] : []
       ])
     );
     const outputs = blobs.filter((b) => committedPaths.has(b.path));
@@ -76382,12 +77227,12 @@ async function uploadArtifact(ctx, state3, report2, blobs, logs) {
     ];
     for (const d of state3.documents) {
       if (d.pdf === null || entries.some((e) => e.name === d.pdf)) continue;
-      const abs = (0, import_node_path14.join)(
+      const abs = (0, import_node_path15.join)(
         projectDir(ctx.paths, state3.inputs.project),
         ...d.pdf.split("/")
       );
-      if ((0, import_node_fs16.existsSync)(abs))
-        entries.push({ name: d.pdf, data: (0, import_node_fs16.readFileSync)(abs) });
+      if ((0, import_node_fs17.existsSync)(abs))
+        entries.push({ name: d.pdf, data: (0, import_node_fs17.readFileSync)(abs) });
     }
     const id = await ctx.artifacts.upload(
       `ofree-${state3.inputs.build_id}`,
@@ -76404,7 +77249,7 @@ async function uploadArtifact(ctx, state3, report2, blobs, logs) {
 }
 
 // engine/src/version.ts
-var ENGINE_VERSION = true ? "0.2.0" : "0.0.0-dev";
+var ENGINE_VERSION = true ? "0.3.0" : "0.0.0-dev";
 
 // engine/src/run.ts
 async function runStage(stage, env2) {
@@ -76468,6 +77313,28 @@ async function runStage(stage, env2) {
     case "publish": {
       const server = env2["GITHUB_SERVER_URL"] || "https://github.com";
       const repository = env2["GITHUB_REPOSITORY"] ?? "";
+      if (state3.inputs.mode === "import") {
+        const published = await publishImport(
+          {
+            paths,
+            remote: `${server}/${repository}.git`,
+            token: read("token") || null,
+            ref: publishRef(env2),
+            engineVersion: ENGINE_VERSION,
+            log: info2,
+            warn,
+            summary
+          },
+          state3
+        );
+        writeState(paths, state3);
+        if (published.kind === "failed") {
+          log.error(`The import was not committed: ${published.message}`);
+          return 1;
+        }
+        if (published.kind === "stale") warn(published.message);
+        return 0;
+      }
       const runId = Number(env2["GITHUB_RUN_ID"] ?? 0);
       const token = read("token");
       const given = checkRunInfo(read);
@@ -76503,8 +77370,8 @@ async function runStage(stage, env2) {
       );
       writeState(paths, result.state);
       if (result.report)
-        (0, import_node_fs17.writeFileSync)(
-          (0, import_node_path15.join)(paths.work, "build.json"),
+        (0, import_node_fs18.writeFileSync)(
+          (0, import_node_path16.join)(paths.work, "build.json"),
           reportText(result.report)
         );
       if (result.code !== 0) return 1;
