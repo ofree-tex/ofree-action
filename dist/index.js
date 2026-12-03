@@ -71575,6 +71575,8 @@ var KEEP_WARM_DAYS = 28;
 var KEEP_WARM_BUDGET_MS = 8 * 6e4;
 var KEEP_WARM_MAX_REPORTS = 200;
 var REPORT = /(^|\/)\.ofree\/build\.json$/;
+var MANAGED = /(^|\/)\.ofree\/(build|project)\.json$/;
+var reportOf = (project) => project === "" ? ".ofree/build.json" : `${project}/.ofree/build.json`;
 function recentEntries(reports, now) {
   const since = now - KEEP_WARM_DAYS * 24 * 36e5;
   const found = [];
@@ -71602,21 +71604,36 @@ async function keepWarm(ctx) {
     ctx.warn("keep-warm: the Actions cache is not available here");
     return result;
   }
-  let paths;
+  let projects;
+  let onBranch;
   try {
-    paths = (await ctx.git.listFiles(ctx.commit)).filter((p) => REPORT.test(p)).slice(0, KEEP_WARM_MAX_REPORTS);
+    const files = await ctx.git.listFiles(ctx.commit);
+    onBranch = new Set(files.filter((p) => REPORT.test(p)));
+    projects = [
+      ...new Set(
+        files.filter((p) => MANAGED.test(p)).map((p) => p.replace(MANAGED, "").replace(/\/$/, ""))
+      )
+    ].slice(0, KEEP_WARM_MAX_REPORTS);
   } catch (err) {
     ctx.warn(`keep-warm: could not list the reports: ${String(err)}`);
     return result;
   }
   const reports = [];
-  for (const path12 of paths) {
-    const text = await ctx.git.readFile(path12, ctx.commit).catch(() => null);
-    if (text !== null) reports.push({ path: path12, text });
+  for (const project of projects) {
+    const path12 = reportOf(project);
+    if (onBranch.has(path12)) {
+      const text = await ctx.git.readFile(path12, ctx.commit).catch(() => null);
+      if (text !== null) reports.push({ path: path12, text });
+    }
+    const output2 = await ctx.git.findRef(await outputRef(project)).catch(() => null);
+    if (output2 !== null) {
+      const text = await ctx.git.readFile(path12, output2).catch(() => null);
+      if (text !== null) reports.push({ path: path12, text });
+    }
   }
   const entries = recentEntries(reports, started);
   ctx.log(
-    `keep-warm: ${entries.length} of ${paths.length} project(s) built in the last ${KEEP_WARM_DAYS} days`
+    `keep-warm: ${entries.length} of ${projects.length} project(s) built in the last ${KEEP_WARM_DAYS} days`
   );
   for (const e of entries) {
     if (ctx.now() - started >= KEEP_WARM_BUDGET_MS) {
@@ -77463,7 +77480,7 @@ async function uploadArtifact(ctx, state3, report2, blobs, logs) {
 }
 
 // engine/src/version.ts
-var ENGINE_VERSION = true ? "0.4.0" : "0.0.0-dev";
+var ENGINE_VERSION = true ? "0.4.1" : "0.0.0-dev";
 
 // engine/src/run.ts
 async function runStage(stage, env2) {
