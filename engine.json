@@ -1,9 +1,9 @@
 {
   "name": "ofree-engine",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "source": {
-    "tag": "engine-v0.3.0",
-    "commit": "a6ea6a3deabd8b1c74b9fbe3ec19956cfd81d621"
+    "tag": "engine-v0.4.0",
+    "commit": "6ea908fb0dfe90fe832a674ccc9ccdc67bc0de18"
   },
   "runs": "node24",
   "stages": [
@@ -17,6 +17,6 @@
     "LICENSE": "f2eacbb26d31802999f25e90869fe57cc793ddd00e1b395c8e61d807ae32a50e",
     "THIRD_PARTY_NOTICES": "57c6533fd547e0f0aecd8fc03d869f8440bd70162ea11890502d91fead998c8c",
     "action.yml": "49c850ad5cff201bae239a54e43b07b8d1bbeeee5732db481e28ee3fb05a5000",
-    "dist/index.js": "6b971cb10669efed042147783b11307de18a73c17b6b15b6651ed5094ab1fd7a"
+    "dist/index.js": "8b9ae4cf39263ac951e62e581200ec60dc65de0dbedbe3e1933497607a15c093"
   }
 }
